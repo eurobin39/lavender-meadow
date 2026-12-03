@@ -1,0 +1,31 @@
+{
+  "model": "Plum Atelier",
+  "native": {
+    "blender": "4.5.17 LTS",
+    "packed_textures": 20,
+    "skinned_mesh_objects": 17,
+    "face_morphs": 41,
+    "frames": 120,
+    "fps": 24,
+    "foot_drift_m": 3.7790017566686336e-06,
+    "bone_head_loop_error_m": 3.952854260400898e-06,
+    "ik_switch_error_m": 1.4454558408439498e-06,
+    "ik_reach_error_m": 1.4757792881752913e-06
+  },
+  "gltf_validator": {
+    "version": "2.0.0-dev.3.10",
+    "errors": 0,
+    "warnings": 0,
+    "infos": 0
+  },
+  "glb_sha256": "1e8195e1ed9720e24802bec1ab0c3a3c54f4f656f9e20dd134b32229624ca8e7",
+  "glb": {
+    "meshes": 17,
+    "joints": 164,
+    "face_morphs": 41,
+    "triangles": 161452,
+    "clip_duration_seconds": 5,
+    "frames_per_second": 24,
+    "shapes_and_rig_in_same_clip": true
+  }
+}

@@ -1,0 +1,12 @@
+Base model: Victoria Rubin (β Ver AvatarSample_4), pixiv Inc., Japan. VRoid Studio beta.
+Official conditions and release: https://vroid.pixiv.help/hc/en-us/articles/360014900233
+Original Japanese release explicitly naming Victoria Rubin: https://vroid.pixiv.help/hc/ja/articles/360014900233
+License: CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+VRM binary mirror: https://github.com/madjin/vrm-samples/blob/master/vroid/beta/Victoria_Rubin.vrm
+Metadata embedded inside the acquired VRM (extensions.VRM.meta) identifies title Victoria Rubin and licenseName CC0.
+Source binary SHA-256: b1372131bdbf233f46320146d565f342a7e4f6f4b8f2aefb301f1a283ec07e1e
+Binary Git object: 3c59603eee2028756ed41ed4930dca6d99330f1e
+
+Plum Atelier edition
+The underlying character meshes, base UV maps, facial shapes, skin weights and original clothing forms are adapted from Victoria Rubin by pixiv. The source copy in source/Victoria_Rubin.vrm is unmodified.
+This edition includes repainted costume, hair, eye, complexion and shoe textures; new hare-ear circlet, bows, lavallière, brush and tassel, waist inkwell, face-framing strands; authored FK acting and face animation, secondary movement, IK controls and studio set. The user-supplied Lost Ark Artist image guided the palette and accessory motifs.
