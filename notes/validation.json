@@ -1,0 +1,15 @@
+{
+  "glb_version": "2.0",
+  "bytes": 3854548,
+  "meshes": 104,
+  "materials": 30,
+  "skins": 0,
+  "animations": 0,
+  "blend_bytes": 1883878,
+  "blend_reopen": "passed; 106 mesh objects, 4 cameras, packed reference",
+  "source_sha256": {
+    "hair.py": "ec8169c33645257f95a4fdebfa8b325bd1bdd25458753038ef57c420451fc319",
+    "build_character.py": "d1de80d03ac7577ee1d770b2c9bf84f170a1618d30dc86bd9c5706814dde564c",
+    "face.py": "a98922a8883fd8a19c4a2b2adf8df466cde445b6d820cc5f29e43e2ce6de5ac3"
+  }
+}

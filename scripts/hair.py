@@ -58,7 +58,7 @@ def _catmull(points, t):
 def _strand(name, points, width, mat, col, depth=.22, twist=0., grooves=0):
     """A tapered, flattened lens, rather than a round spaghetti tube."""
     verts, faces = [], []
-    length_steps, around = 32, 12
+    length_steps, around = 36, 20
     for i in range(length_steps + 1):
         t = i / length_steps
         center = _catmull(points, t)
@@ -88,7 +88,42 @@ def _strand(name, points, width, mat, col, depth=.22, twist=0., grooves=0):
             faces.append((a, b, b + around, a + around))
     faces.append(tuple(reversed(range(around))))
     faces.append(tuple(length_steps * around + j for j in range(around)))
-    return _mesh(name, verts, faces, mat, col)
+    ob = _mesh(name, verts, faces, mat, col)
+    # Cross-strand U, root-to-tip V: a small anisotropic bump supplies fine
+    # fibres instead of adding hundreds of distracting tube-like hairs.
+    uv = ob.data.uv_layers.new(name='Hair_Fibre_UV')
+    for poly in ob.data.polygons:
+        across_seam = any(ob.data.loops[k].vertex_index % around == around-1
+                          for k in poly.loop_indices)
+        for loop_index in poly.loop_indices:
+            vi = ob.data.loops[loop_index].vertex_index
+            u = (vi % around)/around
+            if across_seam and u == 0:
+                u = 1.
+            uv.data[loop_index].uv = (u, (vi//around)/length_steps)
+    return ob
+
+
+def _fine_fibres(mat):
+    nodes=mat.node_tree.nodes
+    links=mat.node_tree.links
+    bsdf=nodes.get('Principled BSDF')
+    uv=nodes.new('ShaderNodeTexCoord')
+    stretch=nodes.new('ShaderNodeVectorMath');stretch.operation='MULTIPLY'
+    stretch.inputs[1].default_value=(90, 2.2, 1)
+    noise=nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value=2.2
+    noise.inputs['Detail'].default_value=2
+    noise.inputs['Roughness'].default_value=.55
+    bump=nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value=.22
+    bump.inputs['Distance'].default_value=.006
+    links.new(uv.outputs['UV'],stretch.inputs[0])
+    links.new(stretch.outputs['Vector'],noise.inputs['Vector'])
+    links.new(noise.outputs['Fac'],bump.inputs['Height'])
+    links.new(bump.outputs['Normal'],bsdf.inputs['Normal'])
+    if 'Anisotropic IOR Level' in bsdf.inputs:
+        bsdf.inputs['Anisotropic IOR Level'].default_value=.32
 
 
 def _scalp(mat, col):
@@ -113,8 +148,8 @@ def _scalp(mat, col):
 
 
 def _ear(side, mat, pink, col):
-    points = [(side*.375, .02, 3.27), (side*.465, .025, 3.66),
-              (side*.625, .07, 4.12), (side*.57, .13, 4.40)]
+    points = [(side*.375, .02, 3.27), (side*.465, .025, 3.63),
+              (side*.625, .07, 4.02), (side*.57, .13, 4.29)]
     verts, faces = [], []
     along, ring = 40, 20
     for i in range(along + 1):
@@ -233,6 +268,8 @@ def build_hair():
     ivory=_material('Hair_Ivory',(.81,.735,.605),.39)
     cream=_material('Hair_Cream_Highlight',(.93,.86,.72),.38)
     shade=_material('Hair_Warm_Shadow',(.64,.555,.43),.44)
+    for material in (ivory,cream,shade):
+        _fine_fibres(material)
     pale=_material('Headpiece_Soft_Ivory',(.94,.88,.77),.52)
     pink=_material('Headpiece_Inner_Rose',(.73,.42,.40),.61)
     navy=_material('Ribbon_Deep_Indigo',(.033,.023,.095),.29,.08)
@@ -242,15 +279,17 @@ def build_hair():
 
     # Asymmetric swept fringe: overlap the scalp, stop before the upper eyelids.
     bangs=[
-        ('Fringe_01',[(-.30,-.20,3.36),(-.39,-.39,3.22),(-.43,-.46,3.01),(-.40,-.48,2.91)],.098,ivory),
-        ('Fringe_02',[(-.22,-.23,3.39),(-.26,-.43,3.22),(-.28,-.50,3.03),(-.20,-.52,2.92)],.111,cream),
-        ('Fringe_03',[(-.10,-.27,3.41),(-.13,-.45,3.22),(-.09,-.52,3.03),(.015,-.52,2.91)],.121,ivory),
-        ('Fringe_04',[(.025,-.25,3.41),(.065,-.45,3.25),(.13,-.52,3.07),(.22,-.50,2.96)],.105,cream),
-        ('Fringe_05',[(.15,-.23,3.39),(.25,-.41,3.25),(.32,-.49,3.07),(.35,-.47,2.94)],.104,ivory),
-        ('Fringe_06',[(.28,-.18,3.37),(.39,-.34,3.2),(.46,-.40,2.99),(.47,-.40,2.84)],.085,cream)
+        ('Fringe_01',[(-.35,-.19,3.36),(-.44,-.37,3.22),(-.45,-.46,3.04),(-.43,-.48,2.96)],.078,ivory),
+        ('Fringe_02',[(-.27,-.23,3.39),(-.35,-.42,3.23),(-.36,-.49,3.05),(-.31,-.51,2.96)],.083,cream),
+        ('Fringe_03',[(-.18,-.25,3.41),(-.26,-.44,3.22),(-.25,-.51,3.02),(-.17,-.53,2.92)],.088,ivory),
+        ('Fringe_04',[(-.09,-.26,3.42),(-.17,-.45,3.23),(-.14,-.52,3.03),(-.04,-.53,2.90)],.087,ivory),
+        ('Fringe_05',[(.01,-.25,3.42),(-.045,-.45,3.26),(.015,-.53,3.06),(.12,-.53,2.96)],.085,cream),
+        ('Fringe_06',[(.12,-.24,3.41),(.10,-.43,3.27),(.17,-.52,3.10),(.27,-.51,3.00)],.080,ivory),
+        ('Fringe_07',[(.22,-.21,3.38),(.25,-.40,3.24),(.31,-.50,3.08),(.39,-.48,2.98)],.077,cream),
+        ('Fringe_08',[(.31,-.17,3.35),(.39,-.34,3.19),(.46,-.43,3.01),(.49,-.41,2.88)],.070,ivory)
     ]
     for name,points,width,mat in bangs:
-        _strand(name,points,width,mat,hair_col,.22)
+        _strand(name,points,width,mat,hair_col,.135)
     # Crown ribbons reveal the direction of the combed hair without particles.
     for side in (-1,1):
         for j in range(5):
@@ -273,15 +312,16 @@ def build_hair():
         # make the silhouette organic while retaining a readable face.
         for j in range(6):
             phase=j*.065
-            lower=1.70+.055*(j%3)
+            lower=1.73+.075*(j%3)
             _strand('Wavy_Ponytail_%s_%02d'%(side,j),
                     [(side*.43,.24+phase*.4,3.10),
-                     (side*(.59+.025*j),.40+phase,2.82),
-                     (side*(.59+.045*j),.44+phase,2.51),
-                     (side*(.77+.037*j),.31+phase,2.18),
-                     (side*(.65+.045*j),.18+phase,lower)],
-                    .13-.009*j, cream if j%3==0 else (shade if j==5 else ivory),
-                    hair_col,.45,twist=side*(.45+.07*j))
+                     (side*(.53+.018*j),.31+phase,2.91),
+                     (side*(.66+.023*j),.42+phase,2.65),
+                     (side*(.60+.026*j),.40+phase,2.40),
+                     (side*(.73+.027*j),.28+phase,2.11),
+                     (side*(.60+.035*j),.17+phase,lower)],
+                    .105-.006*j, cream if j%3==0 else (shade if j==5 else ivory),
+                    hair_col,.34,twist=side*(.65+.11*j))
         _ear(side,pale,pink,ears_col)
         center=(side*.43,-.33,3.40)
         _bow_loop('Ear_Bow_%s_Left'%side,center,-1,navy,bow_col,tilt=side*.08)

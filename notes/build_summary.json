@@ -1,0 +1,13 @@
+{
+  "stage": "unrigged shape study",
+  "mesh_objects": 104,
+  "base_vertices": 73866,
+  "base_polygons": 71486,
+  "cameras": [
+    "front",
+    "three_quarter",
+    "profile",
+    "face"
+  ],
+  "reference_image": "/Users/eurobae/Documents/ChatGPT/graphic design/artist-character-v1/references/artist_reference.png"
+}

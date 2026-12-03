@@ -111,12 +111,12 @@ def ribbon_loop(name, side, center, mat):
     verts=[];faces=[];n=40;w=8
     for i in range(n+1):
         t=i/n
-        x=side*(.035+.36*math.sin(math.pi*t))
-        z=.17*math.sin(math.tau*t)+.035*math.sin(math.pi*t)
-        width=.085*(math.sin(math.pi*t)**.35)+.018
+        x=side*(.025+.32*t)
+        z=.085*t
+        width=.022+.115*(math.sin(math.pi*t*.78)**.65)
         for j in range(w+1):
             a=2*j/w-1
-            y=cy+.026*math.cos(math.tau*t)-.035*(1-a*a)*math.sin(math.pi*t)
+            y=cy-.055*math.sin(math.pi*t)*(1-a*a)+.02*a*a
             verts.append((cx+x,y,cz+z+a*width))
     for i in range(n):
         for j in range(w):
@@ -133,7 +133,7 @@ def ribbon_tail(name, side, mat):
         t=i/n
         x=side*(.045+.08*t+.07*math.sin(math.pi*t))
         z=1.65-.51*t
-        y=-.54-.055*math.sin(math.pi*t)
+        y=-.285-.020*math.sin(math.pi*t)
         width=.065+.025*math.sin(math.pi*t)
         verts.extend([(x-width,y+.008,z),(x,y-.012,z-.012*t),(x+width,y+.008,z)])
     for i in range(n):
@@ -157,7 +157,7 @@ def collect_new(name, before):
 def costume():
     ivory=material('Garment | pearl ivory',(0.79,.77,.71),.58)
     fur=material('Collar | soft white',(0.90,.87,.80),.85)
-    navy=material('Ribbons | midnight indigo',(.021,.017,.066),.28)
+    navy=material('Ribbons | midnight indigo',(.021,.017,.066),.38)
     gold=material('Trim | brushed pale gold',(.58,.37,.11),.28,.72)
     skin=material('Neck | warm porcelain',(.73,.49,.39),.52)
     gem=material('Brooch | violet amethyst',(.19,.035,.43),.12,.25)
@@ -179,17 +179,13 @@ def costume():
              [(.53,.19,.20,-.015),(.55,.193,.203,-.015),(.60,.198,.208,-.015),(.62,.195,.205,-.015)],navy,0,1).location.x=side*.76
     loft('Raised soft collar',[(1.83,.24,.195,.012),(1.87,.265,.205,.012),
          (1.98,.253,.20,.012),(2.07,.23,.188,.012),(2.10,.215,.178,.012)],fur,.025,2)
-    # Quiet scalloped edges suggest the reference collar without particle hair.
-    for j in range(30):
-        t=math.tau*j/30
-        o=sphere('Collar scallop %02d'%j,(.244*math.cos(t),.012+.196*math.sin(t),2.055),(.036,.030,.045),fur)
-        o.rotation_euler.z=t
+    # A quiet, soft edge, kept editable as a single collar surface.
     ribbon_tail('Left chest ribbon tail',-1,navy)
     ribbon_tail('Right chest ribbon tail',1,navy)
-    for side in (-1,1):ribbon_loop(('Left' if side<0 else 'Right')+' chest bow',side,(0,-.52,1.70),navy)
-    sphere('Brooch pale gold setting',(0,-.595,1.72),(.09,.036,.115),gold)
-    sphere('Amethyst brooch',(0,-.625,1.725),(.067,.029,.09),gem)
-    path('Brooch hanging gold loop',[(0,-.63,1.615),(.018,-.63,1.59),(0,-.63,1.57),(-.018,-.63,1.59),(0,-.63,1.615)],.006,gold)
+    for side in (-1,1):ribbon_loop(('Left' if side<0 else 'Right')+' chest bow',side,(0,-.25,1.70),navy)
+    sphere('Brooch pale gold setting',(0,-.325,1.72),(.09,.036,.115),gold)
+    sphere('Amethyst brooch',(0,-.355,1.725),(.067,.029,.09),gem)
+    path('Brooch hanging gold loop',[(0,-.36,1.615),(.018,-.36,1.59),(0,-.36,1.57),(-.018,-.36,1.59),(0,-.36,1.615)],.006,gold)
 
 
 def track(obj, target):
@@ -209,7 +205,7 @@ def studio():
     bpy.ops.mesh.primitive_cylinder_add(vertices=96,radius=.64,depth=.17,location=(0,0,.24))
     obj=bpy.context.object;obj.name='Review plinth';obj.data.materials.append(base)
     b=obj.modifiers.new('Soft plinth edge','BEVEL');b.width=.045;b.segments=4;smooth(obj)
-    bpy.ops.mesh.primitive_plane_add(size=200,location=(0,0,.145))
+    bpy.ops.mesh.primitive_plane_add(size=2000,location=(0,0,.145))
     obj=bpy.context.object;obj.name='Studio floor';obj.data.materials.append(backdrop)
     for name,loc,power,size,color in [
         ('Key softbox',(-3.8,-4.5,6.7),580,4.0,(1.0,.90,.82)),
@@ -225,7 +221,7 @@ def studio():
 
 def set_render(scene):
     scene.render.engine='CYCLES'
-    scene.cycles.samples=40
+    scene.cycles.samples=32
     scene.cycles.use_denoising=True
     scene.render.image_settings.file_format='PNG'
     scene.render.resolution_x=900;scene.render.resolution_y=1100;scene.render.resolution_percentage=100
@@ -268,7 +264,9 @@ def main():
     collect_new('04 Review studio',before)
     scene=bpy.context.scene;set_render(scene);scene.camera=cams['three_quarter']
     # Pack the user's reference into an image datablock without placing a photo on the model.
-    ref=bpy.data.images.load(str(ROOT/'references/artist_reference.png'),check_existing=True);ref.pack()
+    ref=bpy.data.images.load(str(ROOT/'references/artist_reference.png'),check_existing=True)
+    ref.use_fake_user=True
+    ref.pack()
     scene['stage']='01 - face and upper-body shape review; unrigged'
     scene['reference']='Supplied Lost Ark Artist image; rear and lower-body details are provisional.'
     for screen in bpy.data.screens:
@@ -276,6 +274,8 @@ def main():
             if area.type=='VIEW_3D':
                 area.spaces.active.region_3d.view_distance=6.5
                 area.spaces.active.region_3d.view_location=(0,0,2.3)
+                area.spaces.active.region_3d.view_rotation=cams['three_quarter'].rotation_euler.to_quaternion()
+                area.spaces.active.region_3d.view_perspective='ORTHO'
                 area.spaces.active.shading.type='MATERIAL'
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'artist_bust_v1.blend'),compress=True)
     meshes=[o for c in [face,hair,cloth] for o in c.objects if o.type=='MESH']

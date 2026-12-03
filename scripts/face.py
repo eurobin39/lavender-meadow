@@ -18,6 +18,9 @@ def build_face():
         bsdf = mat.node_tree.nodes.get('Principled BSDF')
         bsdf.inputs['Base Color'].default_value = (*color, 1)
         bsdf.inputs['Roughness'].default_value = roughness
+        if 'iris' in name.lower() or 'pupils' in name.lower():
+            bsdf.inputs['Roughness'].default_value = .46
+            bsdf.inputs['Specular IOR Level'].default_value = .16
         if 'Subsurface Weight' in bsdf.inputs:
             bsdf.inputs['Subsurface Weight'].default_value = subsurface
             bsdf.inputs['Subsurface Radius'].default_value = (1.0, .45, .28)
@@ -29,9 +32,9 @@ def build_face():
     lash = material('Face | umber eyelashes', (.044, .017, .014), .6)
     lower_lid = material('Face | subtle lower lid', (.39, .186, .156), .6)
     brow = material('Face | soft taupe eyebrows', (.235, .153, .104), .7)
-    iris_rim = material('Face | iris limbal ring', (.035, .013, .010), .22)
-    iris_mid = material('Face | iris warm brown', (.19, .070, .037), .22)
-    iris_inner = material('Face | iris amber fibres', (.33, .125, .051), .24)
+    iris_rim = material('Face | iris limbal ring', (.017, .006, .005), .22)
+    iris_mid = material('Face | iris warm brown', (.073, .024, .019), .22)
+    iris_inner = material('Face | iris amber fibres', (.145, .047, .027), .24)
     pupil = material('Face | pupils', (.009, .004, .003), .17)
     catchlight = material('Face | eye catchlights', (.98, .93, .80), .1)
     cb = catchlight.node_tree.nodes.get('Principled BSDF')
@@ -126,6 +129,22 @@ def build_face():
         faces.append((last+i,bottom,last+(i+1)%n_phi))
     head = mesh('Face_Head_Sculpt',verts,faces,skin)
     head['design_note'] = 'Integrated cheek, jaw, nasal bridge and nose tip; no separate nose ball'
+    # A gentle cheek tint remains part of the skin material, with no floating
+    # blush patches or texture-image dependency.
+    tint = head.data.color_attributes.new(name='FaceTint', type='FLOAT_COLOR', domain='POINT')
+    for i, vertex in enumerate(head.data.vertices):
+        x,y,z = vertex.co
+        front_weight = max(0, min(1, -y/.30))
+        weight = .24*front_weight*(gauss(x,z,.305,2.60,.125,.11)+gauss(x,z,-.305,2.60,.125,.11))
+        base=(.77,.535,.445)
+        rose=(.77,.385,.345)
+        tint.data[i].color=tuple(a+(b-a)*weight for a,b in zip(base,rose))+(1,)
+    head_mat=skin.copy()
+    head_mat.name='Face | porcelain with cheek tint'
+    head.data.materials[0]=head_mat
+    color_node=head_mat.node_tree.nodes.new('ShaderNodeVertexColor')
+    color_node.layer_name='FaceTint'
+    head_mat.node_tree.links.new(color_node.outputs['Color'],head_mat.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
 
     def ribbon(name, lower, upper, mat, count=72):
         vv=[]
@@ -161,7 +180,7 @@ def build_face():
         # Inner-to-outer corners have a subtle rising line.
         baseline=2.783+.014*u
         s=max(0,1-u*u)**.67
-        return baseline+(.071*s if upper else -.051*s)
+        return baseline+(.053*s if upper else -.036*s)
 
     def eye_pos(sign,u,z,offset=.0):
         x=sign*(.215+.150*u)
@@ -174,6 +193,10 @@ def build_face():
             x=sign*(cx+dx)
             z=cz+dz
             u=(cx+dx-.215)/.150
+            # The iris is a circular surface occluded by both eyelids.  Clip
+            # its projection to the almond instead of shrinking the iris to
+            # fit: this avoids an exposed white crescent and startled look.
+            z=max(eye_z(u,False)+.0005,min(eye_z(u,True)-.0005,z))
             xx,yy,zz=eye_pos(sign,u,z,off)
             return xx,yy,zz
         vv=[point(0,0)]
@@ -213,18 +236,18 @@ def build_face():
                 a=i*(nv+1)+j
                 ff.append((a,a+nv+1,a+nv+2,a+1))
         face_front(mesh('Face_'+label+'_Almond_Sclera',vv,ff,sclera))
-        eye_disk('Face_'+label+'_Iris_Rim',sign,.207,2.788,.052,iris_rim,.002)
-        eye_disk('Face_'+label+'_Iris',sign,.207,2.788,.046,iris_mid,.003,mats=(iris_inner,))
-        eye_disk('Face_'+label+'_Pupil',sign,.207,2.790,.024,pupil,.004)
-        eye_disk('Face_'+label+'_Catchlight',sign,.191,2.811,.010,catchlight,.005,rings=2,segments=32)
-        eye_disk('Face_'+label+'_Catchlight_Small',sign,.224,2.772,.0038,catchlight,.005,rings=2,segments=20)
+        eye_disk('Face_'+label+'_Iris_Rim',sign,.207,2.788,.070,iris_rim,.002)
+        eye_disk('Face_'+label+'_Iris',sign,.207,2.788,.064,iris_mid,.003,mats=(iris_inner,))
+        eye_disk('Face_'+label+'_Pupil',sign,.207,2.790,.027,pupil,.004)
+        eye_disk('Face_'+label+'_Catchlight',sign,.186,2.809,.0075,catchlight,.005,rings=2,segments=32)
+        eye_disk('Face_'+label+'_Catchlight_Small',sign,.226,2.774,.0032,catchlight,.005,rings=2,segments=20)
 
         # Skin folds lie just outside the almond, with a tapered lash edge.
         for top in (True,False):
             def inner(u,top=top):
                 return eye_pos(sign,u,eye_z(u,top),.001)
             def outer(u,top=top):
-                z=eye_z(u,top)+(1 if top else -1)*.025*max(0,1-u*u)**.7
+                z=eye_z(u,top)+(1 if top else -1)*(.018 if top else .012)*max(0,1-u*u)**.7
                 x,y,z=eye_pos(sign,u,z,.000)
                 return x,y+.003,z
             ribbon('Face_'+label+('_Upper_Lid' if top else '_Lower_Lid'),inner,outer,skin)
@@ -293,5 +316,12 @@ def build_face():
         pts.append((.124*u,face_y(.124*u,z)-.018,z))
     lip_highlight=material('Face | lip satin highlight',(.71,.34,.30),.28)
     tube('Face_Lower_Lip_Highlight',pts,.0015,lip_highlight,taper=lambda t:math.sin(math.pi*t)**.75+.02)
+    # Keep the eye line / forehead aligned to the hair while shortening the
+    # cheek-to-chin proportions by ten percent.  New chin height is 2.095.
+    for obj in made:
+        for vertex in obj.data.vertices:
+            if vertex.co.z < 2.77:
+                vertex.co.z=2.77+.90*(vertex.co.z-2.77)
+        obj.data.update()
     return made
 
