@@ -1075,7 +1075,7 @@ struct Studio {
         float h = bounds.height();
         vec3 center = bounds.center();
         vec3 feet(center.x, bounds.low.y - .0003f * h, center.z);
-        vec3 key = glm::normalize(vec3(-.72f, 1.35f, 1.10f));
+        vec3 key = glm::normalize(vec3(1.24f, 1.15f, .22f));
         mat4 lightVP = glm::ortho(-1.05f * h, 1.05f * h, -1.05f * h, 1.05f * h, .1f * h, 4.0f * h) *
                        glm::lookAt(center + 2.0f * h * key, center, vec3(0, 1, 0));
         glActiveTexture(GL_TEXTURE2);
@@ -1122,7 +1122,7 @@ struct Options {
     int width = 900, height = 780, frames = 1, clip = -1;
     float yaw = 53.f, pitch = 5.f;
     double fps = 24, time = 0, switchAt = -1;
-    bool check = false, sequence = false;
+    bool check = false, sequence = false, travelShot = false, directed = true;
     fs::path model, screenshot, framesDir;
 };
 Options options(int argc, char **argv) {
@@ -1148,10 +1148,11 @@ Options options(int argc, char **argv) {
             o.switchAt = std::stod(value());
         else if (a == "--clip")
             o.clip = std::stoi(value());
-        else if (a == "--yaw")
-            o.yaw = std::stof(value());
-        else if (a == "--pitch")
-            o.pitch = std::stof(value());
+        else if (a == "--yaw" || a == "--pitch") {
+            (a == "--yaw" ? o.yaw : o.pitch) = std::stof(value());
+            o.directed = false;
+        } else if (a == "--directed")
+            o.directed = true;
         else if (a == "--model")
             o.model = value();
         else if (a == "--frames-dir") {
@@ -1159,15 +1160,17 @@ Options options(int argc, char **argv) {
             o.sequence = true;
         } else if (a == "--screenshot")
             o.screenshot = value();
+        else if (a == "--travel-shot")
+            o.travelShot = true;
         else if (a == "--check")
             o.check = true;
         else if (a == "--help") {
             std::cout
                 << "Drag or arrows to orbit, wheel or W/S to dolly, A/D to turn, Q/E to shift focus up/down, "
-                   "1 to walk, 2 to run, Space to pause, B for rest pose, R to reset, Esc to exit.\n"
+                   "1 to walk, 2 to run, C for tracking camera, Space to pause, B for rest pose, R to reset, Esc to exit.\n"
                 << "Capture: --screenshot out.png --time 2 --width 960 --height 1200\n"
                 << "Loop: --frames-dir output --frames 120 --fps 24\n"
-                << "Options: --model file.glb --clip 0 --yaw 53 --pitch 5 --switch-at 2.5 --check\n";
+                << "Options: --model file.glb --clip 0 --yaw 53 --pitch 5 --switch-at 5 --directed --travel-shot --check\n";
             std::exit(0);
         } else
             throw std::runtime_error("Unknown option: " + a);
@@ -1177,6 +1180,30 @@ Options options(int argc, char **argv) {
                 std::isfinite(o.yaw) && std::isfinite(o.pitch) && std::isfinite(o.switchAt),
             "Invalid capture dimensions or timeline");
     return o;
+}
+// The trailer opens on a wide high rear shot and cuts down to the swinging hands.
+// The lower shot moves in slightly while retaining the whole stride.
+struct TrackingShot {
+    float yaw, pitch, distance;
+};
+TrackingShot trackingShot(double seconds) {
+    constexpr double lowCut = 160. / 60.;
+    constexpr double frontCut = 292. / 60.;
+    auto ease = [](double t) {
+        float u = static_cast<float>(std::clamp(t, 0., 1.));
+        return u * u * (3.f - 2.f * u);
+    };
+    if (seconds < lowCut) {
+        float t = ease(seconds / lowCut);
+        return {glm::radians(-150.f + 6.f*t), glm::radians(49.f - 5.f*t), 1.72f - .08f*t};
+    }
+    if (seconds < frontCut) {
+        float t = ease((seconds - lowCut) / (frontCut - lowCut));
+        return {glm::radians(-121.f + 8.f*t), glm::radians(8.f - 3.f*t), 1.015f - .075f*t};
+    }
+    float t = ease((seconds - frontCut) / 3.);
+    float drift = 9.f * std::sin(float(std::max(0., seconds - frontCut - 3.)) * .24f);
+    return {glm::radians(-75.f + 22.f*t + drift), glm::radians(5.f + 2.f*t), 1.04f};
 }
 // Keep left and right steps in phase while mixing pose, cadence and ground speed.
 struct Playback {
@@ -1279,6 +1306,8 @@ int main(int argc, char **argv) {
             c.zoom = std::clamp(c.zoom * float(std::exp(-.10 * amount)), .30f, 3.8f);
         });
         Playback playback(character, o.time);
+        bool directed = o.directed;
+        double shotTime = 0.;
         double last = glfwGetTime(), titleTime = last;
         bool switchedOffline = false;
         bool playing = true, rest = false;
@@ -1295,6 +1324,10 @@ int main(int argc, char **argv) {
             double now = glfwGetTime(), dt = std::clamp(now - last, 0., .1);
             last = now;
             if (!offline) {
+                if (pressed(GLFW_KEY_C)) {
+                    directed = !directed;
+                    if (directed) shotTime = 0.;
+                }
                 if (pressed(GLFW_KEY_ESCAPE))
                     glfwSetWindowShouldClose(window, 1);
                 if (pressed(GLFW_KEY_SPACE))
@@ -1304,6 +1337,8 @@ int main(int argc, char **argv) {
                 if (pressed(GLFW_KEY_R)) {
                     playback.select(walk);
                     playback.phase = playback.travel = 0;
+                    shotTime = 0.;
+                    directed = o.directed;
                     playback.blend = 1;
                     playing = true;
                     rest = false;
@@ -1327,6 +1362,9 @@ int main(int argc, char **argv) {
                         rest = false;
                     }
                 }
+                if (down(GLFW_KEY_RIGHT) || down(GLFW_KEY_LEFT) || down(GLFW_KEY_A) ||
+                    down(GLFW_KEY_D) || down(GLFW_KEY_UP) || down(GLFW_KEY_DOWN))
+                    directed = false;
                 controls.yaw += float(dt) * (int(down(GLFW_KEY_RIGHT) || down(GLFW_KEY_D)) -
                                              int(down(GLFW_KEY_LEFT) || down(GLFW_KEY_A)));
                 controls.pitch += float(dt) * .8f * (int(down(GLFW_KEY_UP)) - int(down(GLFW_KEY_DOWN)));
@@ -1336,6 +1374,7 @@ int main(int argc, char **argv) {
                 glfwGetCursorPos(window, &x, &y);
                 bool drag = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
                 if (drag && controls.dragging) {
+                    if (std::abs(x-controls.mouseX)+std::abs(y-controls.mouseY) > 0) directed = false;
                     controls.yaw -= float(x - controls.mouseX) * .006f;
                     controls.pitch += float(y - controls.mouseY) * .005f;
                 }
@@ -1345,10 +1384,13 @@ int main(int argc, char **argv) {
                 controls.pitch = std::clamp(controls.pitch, -.32f, 1.25f);
                 controls.zoom = std::clamp(controls.zoom, .30f, 3.8f);
                 controls.pan = std::clamp(controls.pan, -.70f, .70f);
-                if (playing && !rest)
+                if (playing && !rest) {
                     playback.advance(dt);
+                    shotTime += dt;
+                }
             } else {
                 const double t = frame / o.fps;
+                shotTime = t;
                 const double step = frame > 0 ? 1. / o.fps : 0.;
                 if (o.switchAt >= 0 && !switchedOffline && t >= o.switchAt) {
                     const double oldStep = std::clamp(o.switchAt - (t - step), 0., step);
@@ -1371,9 +1413,25 @@ int main(int argc, char **argv) {
             vec3 center = bounds.center();
             center.y += controls.pan * h;
             float aspect = float(w) / height;
+            float trackingDistance = 1.f;
+            if (directed) {
+                auto shot = trackingShot(shotTime);
+                controls.yaw = shot.yaw;
+                controls.pitch = shot.pitch;
+                trackingDistance = shot.distance;
+            }
+            if (o.travelShot || directed) {
+                // In actor-relative coordinates the studio travels backwards. Let the lens
+                // follow slightly more slowly so the footfalls also read across the frame.
+                float halfSpan = (directed ? .17f : .29f) * std::min(aspect, 1.65f) * h;
+                float progression = float(playback.travel) / h;
+                vec3 screenRight(std::cos(controls.yaw), 0.f, -std::sin(controls.yaw));
+                center -= screenRight * std::sin(controls.yaw) * halfSpan *
+                          std::tanh(1.2f - .38f * progression);
+            }
             float verticalHalf = glm::radians(35.f) * .5f;
             float fitHalf = std::max(h * .5f, (bounds.high.x - bounds.low.x) * .5f / aspect);
-            float distance = fitHalf / std::tan(verticalHalf) * 1.17f * controls.zoom;
+            float distance = fitHalf / std::tan(verticalHalf) * 1.17f * controls.zoom * trackingDistance;
             vec3 eye = center + distance * vec3(std::sin(controls.yaw) * std::cos(controls.pitch),
                                                 std::sin(controls.pitch),
                                                 std::cos(controls.yaw) * std::cos(controls.pitch));

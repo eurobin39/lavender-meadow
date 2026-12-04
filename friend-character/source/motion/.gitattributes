@@ -1,0 +1,2 @@
+# Keep the capture archive byte-for-byte, including its original mixed line endings.
+*.bvh -text -diff

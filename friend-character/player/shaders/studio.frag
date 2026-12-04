@@ -32,7 +32,7 @@ void main() {
             vec3 hit = eye + ray * distance;
             vec2 floorUV = (hit.xz - feet.xz) / modelHeight;
             float contact = exp(-dot(floorUV * vec2(4., 6.), floorUV * vec2(4., 6.)));
-            float shadow = 1. - floorVisibility(hit, .002 + .025 * min(length(floorUV), 1.));
+            float shadow = 1. - floorVisibility(hit, .0018 + .012 * min(length(floorUV), 1.));
             float floorMix = 1. - smoothstep(2., 11., length(floorUV));
             vec3 floorColor = mix(vec3(.19, .159, .197), vec3(.26, .225, .261), glow);
             // Matte, staggered paving gives the planted shoe a world-space reference.
@@ -47,7 +47,7 @@ void main() {
             float joint = max(bevel.x, bevel.y);
             float detail = 1. - smoothstep(1.3, 5., length(floorUV));
             floorColor *= 1. + detail * (.03 * (tint - .5) - .115 * joint);
-            floorColor *= 1. - .285 * shadow - .15 * contact;
+            floorColor *= 1. - .43 * shadow - .15 * contact;
             backdrop = mix(backdrop, floorColor, floorMix);
         }
     }

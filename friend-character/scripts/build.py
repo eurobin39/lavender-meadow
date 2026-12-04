@@ -10,7 +10,7 @@ sys.path[:0] = [str(HERE), str(PROJECT.parent / 'scripts')]
 from atelier_controls import install_controls
 from atelier_gltf import promote_skin_meshes
 from expression import add_expression
-from locomotion import build_gaits
+from mocap_retarget import build_gaits
 from studio import studio_setup
 from transition import settle_transition
 
@@ -45,13 +45,12 @@ def export_clips(destination, arm, character, clips):
     ad = arm.animation_data
     scene = bpy.context.scene
     native_fps = scene.render.fps
-    # Export both half-frame pose samples. Doubling strip span and sampling rate
-    # together keeps clip duration and footfall timing intact.
+    # Match the subframe mocap bake while keeping both clips in real time.
     for name, clip in clips.items():
         track, strip = make_strip(ad, name, clip, 1)
-        strip.scale = 2
+        strip.scale = 4
         track.mute = True
-    scene.render.fps = native_fps * 2
+    scene.render.fps = native_fps * 4
     bpy.ops.object.select_all(action='DESELECT')
     for obj in (arm, character):
         obj.hide_set(False)
@@ -138,8 +137,8 @@ def build(destination):
     scene.cycles.samples = 64
     scene.cycles.use_denoising = True
     scene.cycles.max_bounces = 5
-    scene.render.resolution_x = 960
-    scene.render.resolution_y = 1200
+    scene.render.resolution_x = 1440
+    scene.render.resolution_y = 960
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = False
     scene.render.image_settings.file_format = 'PNG'
@@ -149,6 +148,7 @@ def build(destination):
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - Medium High Contrast'
     scene.view_settings.exposure = -.28
+    scene['Motion capture'] = 'Carnegie Mellon Graphics Lab · subject 35 · Walk 35_04 / Run 35_18 · NSF EIA-0196217'
     scene['Source'] = 'Character.blend · original mesh, UVs and packed 4096 px image'
     bpy.ops.object.select_all(action='DESELECT')
     arm.select_set(True)
