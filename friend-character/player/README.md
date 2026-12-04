@@ -16,9 +16,9 @@ macOS에서 `실행.command`를 열면 C++ 플레이어가 빌드되고 상위 �
 | R | 걷기 시작 자세와 기본 카메라로 돌아가기 |
 | Esc | 종료 |
 
-기본 카메라는 높은 뒤쪽에서 출발해 약 2.67초에 낮은 뒤쪽 사선으로, 약 4.87초에 앞쪽 사선으로 바뀝니다. 드래그나 방향키로 직접 카메라를 돌릴 수 있습니다. 동작을 전환하면 왼발과 오른발의 위상을 유지하며 자세와 전진 속도가 0.22초간 바뀝니다. 바닥 무늬는 각 클립의 `extras.speedMps`에 따라 움직입니다.
+기본 카메라는 옆 사선에서 캐릭터와 나란히 이동합니다. 드래그나 방향키로 직접 카메라를 돌릴 수 있습니다. 동작을 전환하면 현재 지지하는 발을 기준으로 두 동작을 맞추고, 한 보폭에 걸쳐 자세와 전진 속도를 바꿉니다. 전환 중 바닥에 닿는 밑창 정점의 움직임을 이용해 발 미끄러짐을 보정합니다. 모델은 각 클립의 `extras.speedMps`에 따라 월드 좌표에서 전진합니다.
 
-`Gameplay.mp4`는 달리기로 시작해 5초에 걷기로 전환하는 플레이어 캡처입니다. `Before and After.mp4`는 이전과 수정 후의 캐릭터를 같은 각도에서 비교하는 영상입니다. `Gameplay.png`는 달리기에서 손이 크게 펼쳐지는 순간입니다.
+`Gameplay.mp4`는 약 3.4초간 걷다가 달리기로 속도를 올리는 60fps 플레이어 캡처입니다. `Before and After.mp4`에서는 직전 버전과 현재 버전을 같은 각도에서 비교합니다. `Gameplay.png`는 달리기 도중의 한 자세입니다.
 
 ## 빌드와 캡처
 
@@ -27,7 +27,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 ./build/character_player
 ./build/character_player --check --time 0.18 --width 960 --height 1200 --screenshot pose.png
-./build/character_player --clip 1 --time .2 --switch-at 5 --frames-dir frames --frames 456 --fps 48 --width 1440 --height 960 --directed
+./build/character_player --clip 0 --time 0 --switch-at 3.375 --frames-dir frames --frames 488 --fps 60 --width 1440 --height 960 --directed
 ```
 
 `--travel-shot`을 켜면 렌즈가 캐릭터를 천천히 따라갑니다. 다른 파일은 `--model <file.glb>`로 지정할 수 있습니다. `--check`는 각 클립의 여러 시점에서 최종 스키닝 좌표와 루프 연결을 검사합니다. `--switch-at`은 캡처 시작 후 지정한 초에 다른 보행 동작으로 전환합니다. GLB의 위치·회전·크기와 모프 가중치 키프레임을 읽고, 정점마다 최대 네 관절의 영향을 계산합니다. 얼굴 표정은 위치와 노멀의 변화를 먼저 적용한 뒤 뼈를 따라 움직입니다. 기본 색상 텍스처에는 첫 번째 UV 세트를 사용합니다.

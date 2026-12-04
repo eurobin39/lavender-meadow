@@ -4,7 +4,7 @@ import math
 import bpy
 from mathutils import Vector
 from atelier_stage import light, material
-from shot_path import stage_course, stage_shots
+from shot_path import tracking_shot
 
 
 def floor():
@@ -32,36 +32,26 @@ def floor():
     for poly in data.polygons: poly.use_smooth = (poly.index != 0)
     mat = material('Slate · studio floor', (.080, .072, .092), .86)
     plane.data.materials.append(mat)
-    nodes = mat.node_tree.nodes
-    link = mat.node_tree.links.new
-    geometry = nodes.new('ShaderNodeNewGeometry')
-    xyz = nodes.new('ShaderNodeSeparateXYZ')
-    link(geometry.outputs['Position'], xyz.inputs[0])
-    periodic = nodes.new('ShaderNodeMath')
-    periodic.operation = 'PINGPONG'
-    periodic.inputs[1].default_value = .25
-    link(xyz.outputs['Y'], periodic.inputs[0])
-    ramp = nodes.new('ShaderNodeValToRGB')
-    ramp.color_ramp.elements[0].color = (.137, .124, .148, 1)
-    ramp.color_ramp.elements[1].position = .0045
-    ramp.color_ramp.elements[1].color = (.080, .072, .092, 1)
-    link(periodic.outputs[0], ramp.inputs[0])
-    camera_data = nodes.new('ShaderNodeCameraData')
-    distance = nodes.new('ShaderNodeMapRange')
-    distance.interpolation_type = 'SMOOTHERSTEP'
-    distance.inputs['From Min'].default_value = 3.4
-    distance.inputs['From Max'].default_value = 8.5
-    link(camera_data.outputs['View Distance'], distance.inputs['Value'])
-    fade = nodes.new('ShaderNodeMixRGB')
-    link(distance.outputs[0], fade.inputs[0])
-    link(ramp.outputs[0], fade.inputs[1])
-    fade.inputs[2].default_value = (.080, .072, .092, 1)
-    link(fade.outputs[0], nodes['Principled BSDF'].inputs['Base Color'])
+    # Real studio markings also remain visible during regular solid-viewport
+    # playback. Keep their edges wide enough to sample cleanly in motion.
+    verts, faces = [], []
+    for i in range(-24, 6):
+        y = i*.5
+        a = len(verts)
+        verts.extend([(-1.6,y-.004,-.00035),(1.6,y-.004,-.00035),
+                      (1.6,y+.004,-.00035),(-1.6,y+.004,-.00035)])
+        faces.append((a,a+1,a+2,a+3))
+    guides = bpy.data.meshes.new('Half-metre floor graduations')
+    guides.from_pydata(verts, [], faces)
+    guides.update()
+    lines = bpy.data.objects.new('Stationary floor marks · 0.5 m', guides)
+    bpy.context.scene.collection.objects.link(lines)
+    guides.materials.append(material('Studio marks', (.125,.115,.140), .93))
+    lines.visible_shadow = False
     return plane
 
 
 def studio_setup(scene, travel):
-    frames, positions, run = stage_course(scene, travel)
     floor()
     world = bpy.data.worlds.new('Studio ambient')
     world.use_nodes = True
@@ -78,21 +68,22 @@ def studio_setup(scene, travel):
     world.node_tree.links.new(visible.outputs[0], mix.inputs[2])
     world.node_tree.links.new(mix.outputs[0], world.node_tree.nodes['World Output'].inputs['Surface'])
     scene.world = world
-    focus = (0, -.015, .52)
-    lighting = (
-        ('Softbox · key', (-1.1, -1.35, 1.77), 49, (1, .89, .84), 1.20),
-        ('Softbox · fill', (.85, -.95, 1.10), 24, (.80, .89, 1), 1.05),
-        ('Softbox · rim', (.60, .63, 1.63), 22, (1, .82, .72), .78),
-        ('Softbox · edge', (-.83, .56, 1.33), 18, (.78, .81, 1), .75),
-    )
-    for name, position, power, color, size in lighting:
-        light(name, position, power, color, size, focus=focus).parent = travel
-
+    scene.frame_set(scene.frame_end)
+    far_y = travel.matrix_world.translation.y
+    mid_y = far_y*.5
+    scene.frame_set(scene.frame_start)
+    focus = (0, mid_y, .55)
+    size = abs(far_y) + 2.4
+    # Long, stationary softboxes illuminate the whole path consistently.
+    light('Softbox · key', (-2.0, mid_y, 2.55), 315, (1.,.91,.86), size,
+          focus=focus, shape='RECTANGLE', height=1.6)
+    light('Softbox · rim', (1.7, mid_y, 2.0), 205, (.86,.91,1.), size,
+          focus=focus, shape='RECTANGLE', height=1.15)
     daylight = bpy.data.lights.new('Window · directional shadow', 'SUN')
-    daylight.energy = 4.8
-    daylight.angle = math.radians(4.)
+    daylight.energy = 3.2
+    daylight.angle = math.radians(7.)
     daylight.color = (1., .89, .80)
     sunlight = bpy.data.objects.new(daylight.name, daylight)
     scene.collection.objects.link(sunlight)
     sunlight.rotation_euler = Vector((-1.15, -1.35, -1.75)).to_track_quat('-Z','Y').to_euler()
-    return stage_shots(scene, frames, positions, run)
+    return tracking_shot(scene, travel)

@@ -12,7 +12,7 @@ from atelier_gltf import promote_skin_meshes
 from expression import add_expression
 from mocap_retarget import build_gaits
 from studio import studio_setup
-from transition import settle_transition
+from transition import distance_at, ground_transition, guide_hands, map_frames, native_actions, phase_strips
 
 
 def bone_names(arm):
@@ -65,44 +65,47 @@ def export_clips(destination, arm, character, clips):
         export_morph_normal=True, export_morph_animation=False, export_image_format='AUTO',
         export_texcoords=True, export_normals=True)
     scene.render.fps = native_fps
-    metadata = {name: {'speedMps': clip['speed']} for name, clip in clips.items()}
+    metadata = {name: {'speedMps': clip['speed'], 'rightStrike': clip['contacts']['rightStrike'],
+                       'stance': clip['contacts']['stance']} for name, clip in clips.items()}
     promote_skin_meshes(target, target, animation_extras=metadata)
     for track in list(ad.nla_tracks):
         ad.nla_tracks.remove(track)
 
 
 def tracking_preview(scene, arm, character, clips):
-    first = clips['Walk']
-    second = clips['Run']
-    walk_frames = first['frames'] * 3
-    run_frames = second['frames'] * 4
-    transition = 4
-    ad = arm.animation_data
-    _, walk = make_strip(ad, 'Walk', first, 1)
-    walk.repeat = (walk_frames + transition) / first['frames']
-    _, run = make_strip(ad, 'Run', second, 1 + walk_frames)
-    run.repeat = run_frames / second['frames']
+    native_actions(scene, clips)
+    first, second = clips['Walk'], clips['Run']
+    walk_frames, run_frames = first['frames'], second['frames']
+    start = 1 + 3*walk_frames
+    # One accelerating stride begins and ends on the left heel. Both actions
+    # share the intermediate right strike as the cadence increases.
+    length = round(2*walk_frames*run_frames/(walk_frames+run_frames))
     scene.frame_start = 1
-    scene.frame_end = walk_frames + run_frames
-    scene.frame_set(1)
+    scene.frame_end = start + length + 4*run_frames - 1
     scene.timeline_markers.clear()
     scene.timeline_markers.new('Walk', frame=1)
-    scene.timeline_markers.new('Run', frame=1 + walk_frames)
+    scene.timeline_markers.new('Accelerate', frame=start)
+    scene.timeline_markers.new('Run', frame=start+length)
+    ad = arm.animation_data
+    _, walk = make_strip(ad, 'Walk', first, 1)
+    walk.frame_end = start + length
+    _, run = make_strip(ad, 'Run', second, start)
+    run.frame_end = scene.frame_end + 1
+    phase_strips(walk, run, start, length, scene.frame_end, clips)
     travel = bpy.data.objects.new('Travel · forward distance', None)
     scene.collection.objects.link(travel)
     travel.empty_display_size = .06
-    # Integrate a linear speed ramp over the same four frames as the NLA blend.
-    # Built-in simple driver functions work with automatic Python execution disabled.
-    distance = travel.driver_add('location', 1).driver
-    start = walk_frames + 1
-    end = start + transition
-    first_speed, change = first['speed'], second['speed'] - first['speed']
-    distance.expression = (f'-({first_speed}*(frame-1)+{change:.8f}*'
-                           f'(max(0,frame-{start})+max(0,frame-{end}))*'
-                           f'min({transition},max(0,frame-{start}))/{2*transition})/'
-                           f'{scene.render.fps}')
+    travel['walkSpeedMps'] = first['speed']
+    travel['runSpeedMps'] = second['speed']
     arm.parent = travel
-    settle_transition(scene, arm, character, travel, start, transition)
+    # The long linear segments need only their endpoints; subframe samples
+    # describe the integrated acceleration across the change of gait.
+    frames = [1] + [start+i*.5 for i in range(2*length+1)] + [scene.frame_end+1]
+    path = [(frame, -distance_at(frame, start, length, first['speed'], second['speed'], scene.render.fps))
+            for frame in frames]
+    map_frames(travel.driver_add('location', 1), path)
+    ground_transition(scene, arm, character, start, length, clips)
+    guide_hands(scene, arm, character, start, length)
     return travel
 
 
@@ -160,7 +163,9 @@ def build(destination):
                 space.region_3d.view_perspective = 'CAMERA'
                 space.region_3d.view_camera_zoom = 0
                 space.overlay.show_overlays = False
-                space.shading.type = 'MATERIAL'
+                space.shading.type = 'SOLID'
+                space.shading.light = 'STUDIO'
+                space.shading.show_shadows = True
                 space.shading.color_type = 'TEXTURE'
     text = bpy.data.texts.new('사용 안내')
     text.write((PROJECT / '사용 안내.md').read_text())

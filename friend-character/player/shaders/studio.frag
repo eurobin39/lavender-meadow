@@ -5,7 +5,6 @@ out vec4 fragColor;
 uniform mat4 inverseVP;
 uniform vec3 eye;
 uniform float modelHeight;
-uniform float floorTravel;
 uniform vec3 feet;
 float floorVisibility(vec3 hit, float radius) {
     vec4 projected = lightVP * vec4(hit, 1);
@@ -36,8 +35,7 @@ void main() {
             float floorMix = 1. - smoothstep(2., 11., length(floorUV));
             vec3 floorColor = mix(vec3(.19, .159, .197), vec3(.26, .225, .261), glow);
             // Matte, staggered paving gives the planted shoe a world-space reference.
-            // In the tracking camera's coordinates the ground moves opposite glTF +Z.
-            vec2 tile = (hit.xz + vec2(0., floorTravel)) / vec2(.48, .40);
+            vec2 tile = hit.xz / vec2(.48, .40);
             vec2 footprint = clamp(fwidth(tile), vec2(.0002), vec2(.25));
             tile.x += .5 * mod(floor(tile.y), 2.);
             vec2 cell = mod(floor(tile), vec2(128.));
@@ -46,7 +44,7 @@ void main() {
             vec2 bevel = 1. - smoothstep(vec2(.002), vec2(.005) + footprint, edge);
             float joint = max(bevel.x, bevel.y);
             float detail = 1. - smoothstep(1.3, 5., length(floorUV));
-            floorColor *= 1. + detail * (.03 * (tint - .5) - .115 * joint);
+            floorColor *= 1. + detail * (.05 * (tint - .5) - .18 * joint);
             floorColor *= 1. - .43 * shadow - .15 * contact;
             backdrop = mix(backdrop, floorColor, floorMix);
         }

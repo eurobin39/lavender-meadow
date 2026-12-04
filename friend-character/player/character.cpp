@@ -219,7 +219,7 @@ struct Sampler {
 struct Clip {
     std::vector<Sampler> samplers;
     float start = std::numeric_limits<float>::max(), end = -std::numeric_limits<float>::max();
-    double speedMps = 0;
+    double speedMps = 0, rightStrike = .5, stance = 0;
     double duration() const { return double(end) - start; }
 };
 struct Skin {
@@ -353,6 +353,15 @@ struct Character {
                 require(speed.IsNumber(), "Expected numeric locomotion speed");
                 clip.speedMps = speed.GetNumberAsDouble();
                 require(std::isfinite(clip.speedMps) && clip.speedMps >= 0, "Invalid locomotion speed");
+            }
+            if (animation.extras.Has("rightStrike") && animation.extras.Has("stance")) {
+                const auto &strike = animation.extras.Get("rightStrike");
+                const auto &stance = animation.extras.Get("stance");
+                require(strike.IsNumber() && stance.IsNumber(), "Expected numeric foot contact times");
+                clip.rightStrike = strike.GetNumberAsDouble();
+                clip.stance = stance.GetNumberAsDouble();
+                require(clip.rightStrike > 0 && clip.rightStrike < 1 && clip.stance > 0 && clip.stance < 1,
+                        "Foot contacts must lie inside a stride");
             }
             for (const auto &source : animation.samplers) {
                 Sampler s;
@@ -492,9 +501,13 @@ struct Character {
         if (bindPose || clips.empty())
             return applyPose(rest);
         phase -= std::floor(phase);
+        const double strike = (1 - weight)*clips[from].rightStrike + weight*clips[activeClip].rightStrike;
         auto atPhase = [&](int index) {
             const auto &c = clips.at(index);
-            return samplePose(index, c.start + float(phase * c.duration()));
+            // Keep both right-foot strikes aligned, including for asymmetric walks.
+            const double arc = std::sin(3.141592653589793 * phase);
+            const double aligned = phase + (c.rightStrike-strike)*arc*arc;
+            return samplePose(index, c.start + float(aligned * c.duration()));
         };
         auto target = atPhase(activeClip);
         if (weight < 1.f && from != activeClip) {
@@ -885,7 +898,7 @@ struct Character {
         std::cerr << model.animations[activeClip].name << " QA: " << initial.size() << " vertices, sampled travel " << movement
                   << ", loop error " << closure << "\n";
     }
-    void render(const mat4 &vp, const mat4 &lightVP, vec3 key, vec3 eye, bool depthOnly) {
+    void render(const mat4 &vp, const mat4 &lightVP, const mat4 &actor, vec3 key, vec3 eye, bool depthOnly) {
         const GLuint pass = depthOnly ? depthProgram : program;
         glUseProgram(pass);
         auto loc = [&](const char *n) { return glGetUniformLocation(pass, n); };
@@ -908,7 +921,8 @@ struct Character {
                 glBufferSubData(GL_TEXTURE_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(mat4)),
                                 palette.data());
             }
-            glUniformMatrix4fv(loc("meshModel"), 1, GL_FALSE, glm::value_ptr(global[p.node]));
+            const mat4 modelToWorld = actor * global[p.node];
+            glUniformMatrix4fv(loc("meshModel"), 1, GL_FALSE, glm::value_ptr(modelToWorld));
             vec4 baseColor(1);
             int mode = 0;
             GLuint tex = whiteTexture;
@@ -957,7 +971,7 @@ struct Character {
         }
         if (!transparent.empty()) {
             auto dist = [&](const Primitive *p) {
-                return glm::length(vec3(global[p->node] * vec4(p->center, 1)) - eye);
+                return glm::length(vec3(actor * global[p->node] * vec4(p->center, 1)) - eye);
             };
             std::stable_sort(transparent.begin(), transparent.end(),
                              [&](auto a, auto b) { return dist(a) > dist(b); });
@@ -1071,9 +1085,10 @@ struct Studio {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
     void render(Character &character, const Bounds &bounds, const mat4 &vp, vec3 eye, GLuint target,
-                int width, int height, double floorTravel) {
+                int width, int height, vec3 actorPosition) {
         float h = bounds.height();
-        vec3 center = bounds.center();
+        const mat4 actor = glm::translate(mat4(1), actorPosition);
+        vec3 center = actorPosition + bounds.center();
         vec3 feet(center.x, bounds.low.y - .0003f * h, center.z);
         vec3 key = glm::normalize(vec3(1.24f, 1.15f, .22f));
         mat4 lightVP = glm::ortho(-1.05f * h, 1.05f * h, -1.05f * h, 1.05f * h, .1f * h, 4.0f * h) *
@@ -1086,7 +1101,7 @@ struct Studio {
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.5f);
-        character.render(lightVP, lightVP, key, eye, true);
+        character.render(lightVP, lightVP, actor, key, eye, true);
         glDisable(GL_POLYGON_OFFSET_FILL);
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         glViewport(0, 0, width, height);
@@ -1104,12 +1119,11 @@ struct Studio {
         glUniform3fv(loc("feet"), 1, glm::value_ptr(feet));
         glUniform3fv(loc("eye"), 1, glm::value_ptr(eye));
         glUniform1f(loc("modelHeight"), h);
-        glUniform1f(loc("floorTravel"), float(std::fmod(floorTravel, 51.2)));
         glUniform1i(loc("shadowMap"), 2);
         glBindVertexArray(screenVao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glEnable(GL_DEPTH_TEST);
-        character.render(vp, lightVP, key, eye, false);
+        character.render(vp, lightVP, actor, key, eye, false);
     }
     void cleanup() {
         glDeleteFramebuffers(1, &shadowFbo);
@@ -1181,30 +1195,6 @@ Options options(int argc, char **argv) {
             "Invalid capture dimensions or timeline");
     return o;
 }
-// The trailer opens on a wide high rear shot and cuts down to the swinging hands.
-// The lower shot moves in slightly while retaining the whole stride.
-struct TrackingShot {
-    float yaw, pitch, distance;
-};
-TrackingShot trackingShot(double seconds) {
-    constexpr double lowCut = 160. / 60.;
-    constexpr double frontCut = 292. / 60.;
-    auto ease = [](double t) {
-        float u = static_cast<float>(std::clamp(t, 0., 1.));
-        return u * u * (3.f - 2.f * u);
-    };
-    if (seconds < lowCut) {
-        float t = ease(seconds / lowCut);
-        return {glm::radians(-150.f + 6.f*t), glm::radians(49.f - 5.f*t), 1.72f - .08f*t};
-    }
-    if (seconds < frontCut) {
-        float t = ease((seconds - lowCut) / (frontCut - lowCut));
-        return {glm::radians(-121.f + 8.f*t), glm::radians(8.f - 3.f*t), 1.015f - .075f*t};
-    }
-    float t = ease((seconds - frontCut) / 3.);
-    float drift = 9.f * std::sin(float(std::max(0., seconds - frontCut - 3.)) * .24f);
-    return {glm::radians(-75.f + 22.f*t + drift), glm::radians(5.f + 2.f*t), 1.04f};
-}
 // Keep left and right steps in phase while mixing pose, cadence and ground speed.
 struct Playback {
     Character &character;
@@ -1233,7 +1223,8 @@ struct Playback {
             return;
         const auto &a = character.clips[from];
         const auto &b = character.clips[character.activeClip];
-        constexpr double fadeSeconds = .22;
+        const double fadeSeconds = a.duration() > 0 && b.duration() > 0
+            ? 2 * a.duration() * b.duration() / (a.duration() + b.duration()) : .36;
         const double before = blend;
         blend = std::min(1., before + dt / fadeSeconds);
         // Integral of smoothstep gives the same timing and travel at any refresh rate.
@@ -1247,6 +1238,87 @@ struct Playback {
         travel += a.speedMps * aTime + b.speedMps * bTime;
     }
 };
+// A crossfade between two valid planted poses can move the sole between them.
+// Track the actual material points near the floor while the gait is changing.
+struct FootContact {
+    struct Point { size_t primitive, vertex; int side; };
+    std::vector<Point> points;
+    std::vector<vec3> last;
+    glm::dvec2 offset{0.0};
+    double lastDistance = 0;
+
+    explicit FootContact(Character &c) {
+        if (std::none_of(c.clips.begin(), c.clips.end(), [](const Clip &clip){ return clip.stance > 0; }))
+            return;
+        c.applyPose(c.rest);
+        const Bounds bind = c.meshBounds();
+        for (size_t p = 0; p < c.primitives.size(); ++p) {
+            const auto pos = c.cpuPositions(c.primitives[p]);
+            for (size_t v = 0; v < pos.size(); ++v)
+                if (pos[v].y < bind.low.y + .044f*bind.height())
+                    points.push_back({p, v, pos[v].x > bind.center().x ? 0 : 1});
+        }
+    }
+
+    vec3 translation(const Playback &play, float floorHeight, bool atRest) {
+        float lift = 0;
+        const auto &c = play.character;
+        if (!atRest && play.blend < 1 && !points.empty() && c.clips[play.from].stance > 0 &&
+            c.clips[c.activeClip].stance > 0) {
+            const double w = play.weight();
+            const auto &a = c.clips[play.from], &b = c.clips[c.activeClip];
+            const double stance = (1-w)*a.stance + w*b.stance;
+            const double strike = (1-w)*a.rightStrike + w*b.rightStrike;
+            double pressure[2]{};
+            for (int side=0; side<2; ++side) {
+                double phase = play.phase - (side == 1 ? strike : 0);
+                phase -= std::floor(phase);
+                const double margin = std::min(phase, stance-phase);
+                const double u = std::clamp(margin/.025, 0., 1.);
+                pressure[side] = u*u*(3-2*u);
+            }
+            std::vector<vec3> current, vertices;
+            float lowest[2] = {1e5f,1e5f};
+            size_t primitive = c.primitives.size();
+            for (const auto &point : points) {
+                if (point.primitive != primitive) {
+                    primitive = point.primitive;
+                    vertices = c.cpuPositions(c.primitives[primitive]);
+                }
+                current.push_back(vertices[point.vertex]);
+                lowest[point.side] = std::min(lowest[point.side], current.back().y);
+            }
+            const double load = std::max(pressure[0], pressure[1]);
+            if (load > 0 && !last.empty()) {
+                glm::dvec2 motion[2]{glm::dvec2(0),glm::dvec2(0)};
+                int count[2]{};
+                for (size_t i=0; i<points.size(); ++i) {
+                    const int side = points[i].side;
+                    if (current[i].y > lowest[side]+.0014f) continue;
+                    motion[side] += glm::dvec2(current[i].x-last[i].x,
+                        current[i].z-last[i].z + play.travel-lastDistance);
+                    ++count[side];
+                }
+                for (int side=0; side<2; ++side)
+                    if (count[side])
+                        offset -= motion[side] * (load * pressure[side] / ((pressure[0]+pressure[1])*count[side]));
+            }
+            const double edge = std::clamp(std::min(play.blend,1-play.blend)/.035,0.,1.);
+            const float floorCorrection = floorHeight - std::min(lowest[0],lowest[1]);
+            // A blended swing can reach the floor a fraction before its predicted
+            // strike. Always respect the physical floor at these intermediate poses.
+            lift = floorCorrection > 0 ? floorCorrection
+                : float(floorCorrection * load * edge*edge*(3-2*edge));
+            last = std::move(current);
+        } else {
+            last.clear();
+        }
+        lastDistance = play.travel;
+        // Rebase by whole repeats of the pavement to preserve sub-mm precision.
+        return vec3(float(offset.x), lift, float(std::fmod(play.travel+offset.y, 409.6)));
+    }
+};
+
 struct Controls {
     float yaw, pitch, zoom = 1, pan = 0;
     bool dragging = false;
@@ -1306,8 +1378,8 @@ int main(int argc, char **argv) {
             c.zoom = std::clamp(c.zoom * float(std::exp(-.10 * amount)), .30f, 3.8f);
         });
         Playback playback(character, o.time);
+        FootContact feet(character);
         bool directed = o.directed;
-        double shotTime = 0.;
         double last = glfwGetTime(), titleTime = last;
         bool switchedOffline = false;
         bool playing = true, rest = false;
@@ -1326,7 +1398,6 @@ int main(int argc, char **argv) {
             if (!offline) {
                 if (pressed(GLFW_KEY_C)) {
                     directed = !directed;
-                    if (directed) shotTime = 0.;
                 }
                 if (pressed(GLFW_KEY_ESCAPE))
                     glfwSetWindowShouldClose(window, 1);
@@ -1337,7 +1408,8 @@ int main(int argc, char **argv) {
                 if (pressed(GLFW_KEY_R)) {
                     playback.select(walk);
                     playback.phase = playback.travel = 0;
-                    shotTime = 0.;
+                    feet.offset = glm::dvec2(0);
+                    feet.last.clear();
                     directed = o.directed;
                     playback.blend = 1;
                     playing = true;
@@ -1386,11 +1458,9 @@ int main(int argc, char **argv) {
                 controls.pan = std::clamp(controls.pan, -.70f, .70f);
                 if (playing && !rest) {
                     playback.advance(dt);
-                    shotTime += dt;
                 }
             } else {
                 const double t = frame / o.fps;
-                shotTime = t;
                 const double step = frame > 0 ? 1. / o.fps : 0.;
                 if (o.switchAt >= 0 && !switchedOffline && t >= o.switchAt) {
                     const double oldStep = std::clamp(o.switchAt - (t - step), 0., step);
@@ -1410,19 +1480,17 @@ int main(int argc, char **argv) {
                 continue;
             }
             const float h = bounds.height();
-            vec3 center = bounds.center();
+            const vec3 actorPosition = feet.translation(playback, bounds.low.y, rest);
+            vec3 center = bounds.center() + vec3(actorPosition.x, 0, actorPosition.z);
             center.y += controls.pan * h;
             float aspect = float(w) / height;
-            float trackingDistance = 1.f;
             if (directed) {
-                auto shot = trackingShot(shotTime);
-                controls.yaw = shot.yaw;
-                controls.pitch = shot.pitch;
-                trackingDistance = shot.distance;
+                controls.yaw = glm::radians(-70.f);
+                controls.pitch = glm::radians(7.f);
             }
             if (o.travelShot || directed) {
-                // In actor-relative coordinates the studio travels backwards. Let the lens
-                // follow slightly more slowly so the footfalls also read across the frame.
+                // A fixed-angle dolly lets the character travel through the shot
+                // without letting the camera motion obscure individual footfalls.
                 float halfSpan = (directed ? .17f : .29f) * std::min(aspect, 1.65f) * h;
                 float progression = float(playback.travel) / h;
                 vec3 screenRight(std::cos(controls.yaw), 0.f, -std::sin(controls.yaw));
@@ -1431,13 +1499,13 @@ int main(int argc, char **argv) {
             }
             float verticalHalf = glm::radians(35.f) * .5f;
             float fitHalf = std::max(h * .5f, (bounds.high.x - bounds.low.x) * .5f / aspect);
-            float distance = fitHalf / std::tan(verticalHalf) * 1.17f * controls.zoom * trackingDistance;
+            float distance = fitHalf / std::tan(verticalHalf) * 1.17f * controls.zoom;
             vec3 eye = center + distance * vec3(std::sin(controls.yaw) * std::cos(controls.pitch),
                                                 std::sin(controls.pitch),
                                                 std::cos(controls.yaw) * std::cos(controls.pitch));
             mat4 vp = glm::perspective(verticalHalf * 2.f, aspect, h * .014f, h * 40.f) *
                       glm::lookAt(eye, center, vec3(0, 1, 0));
-            studio.render(character, bounds, vp, eye, offline ? capture->msaa : 0, w, height, playback.travel);
+            studio.render(character, bounds, vp, eye, offline ? capture->msaa : 0, w, height, actorPosition);
             if (offline && (!o.framesDir.empty() || (!o.screenshot.empty() && frame == 0))) {
                 auto pixels = capture->read();
                 if (!o.screenshot.empty() && frame == 0)
