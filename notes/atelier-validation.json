@@ -27,5 +27,14 @@
     "clip_duration_seconds": 5,
     "frames_per_second": 24,
     "shapes_and_rig_in_same_clip": true
+  },
+  "video": {
+    "codec": "H.264",
+    "width": 960,
+    "height": 1200,
+    "decoded_frames": 120,
+    "fps": 24,
+    "seconds": 5,
+    "unique_frames": 120
   }
 }

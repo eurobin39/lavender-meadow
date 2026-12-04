@@ -144,7 +144,7 @@ def set_stage(scene):
         'portrait':camera('Camera • portrait',(-.38,-1.92,1.65),(-.082,-.025,1.52),82,7.1),
         'full':camera('Camera • silhouette',(-.35,-4.45,1.19),(-.025,0,.94),72,7.1),
         'performance':camera('Camera • brush performance',(-.48,-2.65,1.56),(-.078,-.025,1.31),76,7.1),
-        'three_quarter':camera('Camera • sculpt study',(.95,-1.47,1.66),(-.035,-.025,1.51),78,7.1),
+        'three_quarter':camera('Camera • sculpt study',(.95,-1.47,1.66),(-.115,-.045,1.51),69,7.1),
     }
     # A gentle lateral move gives the foreground, face and branches separate parallax.
     lens = cameras['performance']
