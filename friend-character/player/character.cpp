@@ -219,6 +219,8 @@ struct Sampler {
 struct Clip {
     std::vector<Sampler> samplers;
     float start = std::numeric_limits<float>::max(), end = -std::numeric_limits<float>::max();
+    double speedMps = 0;
+    double duration() const { return double(end) - start; }
 };
 struct Skin {
     std::vector<mat4> inverseBind;
@@ -346,6 +348,12 @@ struct Character {
     void prepareAnimation() {
         for (const auto &animation : model.animations) {
             Clip clip;
+            if (animation.extras.Has("speedMps")) {
+                const auto &speed = animation.extras.Get("speedMps");
+                require(speed.IsNumber(), "Expected numeric locomotion speed");
+                clip.speedMps = speed.GetNumberAsDouble();
+                require(std::isfinite(clip.speedMps) && clip.speedMps >= 0, "Invalid locomotion speed");
+            }
             for (const auto &source : animation.samplers) {
                 Sampler s;
                 s.interpolation = source.interpolation.empty() ? "LINEAR" : source.interpolation;
@@ -440,21 +448,23 @@ struct Character {
             phase += length;
         return c.start + float(phase);
     }
-    void updateAnimation(double elapsed, bool bindPose = false, bool atEndKey = false) {
+    int namedClip(const std::string &name) const {
+        for (size_t i = 0; i < model.animations.size(); ++i)
+            if (model.animations[i].name == name)
+                return int(i);
+        return -1;
+    }
+    std::vector<LocalState> samplePose(int index, float t) const {
         std::vector<LocalState> state = rest;
-        if (!bindPose && !clips.empty()) {
-            const auto &animation = model.animations.at(activeClip);
-            const auto &clip = clips.at(activeClip);
-            float t = atEndKey ? clip.end : clipTime(elapsed, activeClip);
-            for (const auto &channel : animation.channels) {
-                if (channel.target_path == "weights") {
-                    auto &weights = state[channel.target_node].morphWeights;
-                    for (size_t lane = 0; lane < weights.size(); ++lane)
-                        weights[lane] = sample(clip.samplers[channel.sampler], t, false, lane).x;
-                    continue;
-                }
-                vec4 value = sample(clip.samplers[channel.sampler], t, channel.target_path == "rotation");
-                auto &target = state[channel.target_node];
+        const auto &clip = clips.at(index);
+        for (const auto &channel : model.animations.at(index).channels) {
+            auto &target = state[channel.target_node];
+            const auto &keys = clip.samplers[channel.sampler];
+            if (channel.target_path == "weights") {
+                for (size_t lane = 0; lane < target.morphWeights.size(); ++lane)
+                    target.morphWeights[lane] = sample(keys, t, false, lane).x;
+            } else {
+                vec4 value = sample(keys, t, channel.target_path == "rotation");
                 if (channel.target_path == "translation")
                     target.translation = vec3(value);
                 else if (channel.target_path == "scale")
@@ -463,12 +473,41 @@ struct Character {
                     target.rotation = quaternion(value);
             }
         }
+        return state;
+    }
+    void applyPose(const std::vector<LocalState> &state) {
         local.resize(state.size());
         for (size_t i = 0; i < state.size(); i++)
             local[i] = compose(state[i]);
         for (auto &primitive : primitives)
             updateMorphs(primitive, state[primitive.node].morphWeights);
         computeGlobalNodeTransform();
+    }
+    void updateAnimation(double elapsed, bool bindPose = false, bool atEndKey = false) {
+        if (bindPose || clips.empty())
+            return applyPose(rest);
+        applyPose(samplePose(activeClip, atEndKey ? clips[activeClip].end : clipTime(elapsed, activeClip)));
+    }
+    void showPhase(double phase, int from, float weight, bool bindPose) {
+        if (bindPose || clips.empty())
+            return applyPose(rest);
+        phase -= std::floor(phase);
+        auto atPhase = [&](int index) {
+            const auto &c = clips.at(index);
+            return samplePose(index, c.start + float(phase * c.duration()));
+        };
+        auto target = atPhase(activeClip);
+        if (weight < 1.f && from != activeClip) {
+            auto source = atPhase(from);
+            for (size_t i = 0; i < target.size(); ++i) {
+                target[i].translation = glm::mix(source[i].translation, target[i].translation, weight);
+                target[i].scale = glm::mix(source[i].scale, target[i].scale, weight);
+                target[i].rotation = shortestSlerp(source[i].rotation, target[i].rotation, weight);
+                for (size_t k = 0; k < target[i].morphWeights.size(); ++k)
+                    target[i].morphWeights[k] = glm::mix(source[i].morphWeights[k], target[i].morphWeights[k], weight);
+            }
+        }
+        applyPose(target);
     }
     std::vector<mat4> updateSkinning(int meshNode) const {
         int skinIndex = model.nodes.at(meshNode).skin;
@@ -751,14 +790,18 @@ struct Character {
         Bounds bounds = meshBounds();
         if (clips.empty())
             return bounds;
-        // Include lifted hands and long props even when they start below the head.
-        const auto &clip = clips[activeClip];
-        for (int sample = 1; sample < 16; ++sample) {
-            updateAnimation(double(clip.end - clip.start) * sample / 16);
-            Bounds pose = meshBounds();
-            bounds.add(pose.low);
-            bounds.add(pose.high);
+        // A shared fit keeps framing and the ground plane fixed when switching gaits.
+        const int chosen = activeClip;
+        for (size_t i = 0; i < clips.size(); ++i) {
+            activeClip = int(i);
+            for (int sample = 0; sample < 32; ++sample) {
+                updateAnimation(clips[i].duration() * sample / 32);
+                Bounds pose = meshBounds();
+                bounds.add(pose.low);
+                bounds.add(pose.high);
+            }
         }
+        activeClip = chosen;
         updateAnimation(0);
         return bounds;
     }
@@ -776,6 +819,8 @@ struct Character {
         prepareNodes();
         prepareSkinning();
         prepareAnimation();
+        if (clip == -1)
+            clip = std::max(0, namedClip("Walk"));
         require(clip >= 0 && (clips.empty() ? clip == 0 : clip < int(clips.size())),
                 "Unknown animation clip");
         activeClip = clip;
@@ -799,7 +844,7 @@ struct Character {
                   << clips.size() << " clips.\n";
         for (size_t i = 0; i < clips.size(); ++i)
             std::cerr << "  [" << i << "] " << model.animations[i].name << "  "
-                      << clips[i].end - clips[i].start << " seconds\n";
+                      << clips[i].duration() << " seconds, " << clips[i].speedMps << " m/s\n";
     }
 
     void checkMotion() {
@@ -837,7 +882,7 @@ struct Character {
         const float closure = maximumChange();
         require(closure < 1e-4f * std::max(1.f, meshBounds().height()), "First and last poses differ");
         require(movement > 1e-5f, "Clip did not deform any rendered vertices");
-        std::cerr << "Animation QA: " << initial.size() << " vertices, sampled travel " << movement
+        std::cerr << model.animations[activeClip].name << " QA: " << initial.size() << " vertices, sampled travel " << movement
                   << ", loop error " << closure << "\n";
     }
     void render(const mat4 &vp, const mat4 &lightVP, vec3 key, vec3 eye, bool depthOnly) {
@@ -1026,10 +1071,10 @@ struct Studio {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
     void render(Character &character, const Bounds &bounds, const mat4 &vp, vec3 eye, GLuint target,
-                int width, int height) {
+                int width, int height, double floorTravel) {
         float h = bounds.height();
         vec3 center = bounds.center();
-        vec3 feet(center.x, bounds.low.y - .002f * h, center.z);
+        vec3 feet(center.x, bounds.low.y - .0003f * h, center.z);
         vec3 key = glm::normalize(vec3(-.72f, 1.35f, 1.10f));
         mat4 lightVP = glm::ortho(-1.05f * h, 1.05f * h, -1.05f * h, 1.05f * h, .1f * h, 4.0f * h) *
                        glm::lookAt(center + 2.0f * h * key, center, vec3(0, 1, 0));
@@ -1059,6 +1104,7 @@ struct Studio {
         glUniform3fv(loc("feet"), 1, glm::value_ptr(feet));
         glUniform3fv(loc("eye"), 1, glm::value_ptr(eye));
         glUniform1f(loc("modelHeight"), h);
+        glUniform1f(loc("floorTravel"), float(std::fmod(floorTravel, 51.2)));
         glUniform1i(loc("shadowMap"), 2);
         glBindVertexArray(screenVao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -1073,9 +1119,9 @@ struct Studio {
     }
 };
 struct Options {
-    int width = 900, height = 780, frames = 1, clip = 0;
-    float yaw = 8.f, pitch = 4.5f;
-    double fps = 24, time = 0;
+    int width = 900, height = 780, frames = 1, clip = -1;
+    float yaw = 53.f, pitch = 5.f;
+    double fps = 24, time = 0, switchAt = -1;
     bool check = false, sequence = false;
     fs::path model, screenshot, framesDir;
 };
@@ -1098,6 +1144,8 @@ Options options(int argc, char **argv) {
             o.fps = std::stod(value());
         else if (a == "--time")
             o.time = std::stod(value());
+        else if (a == "--switch-at")
+            o.switchAt = std::stod(value());
         else if (a == "--clip")
             o.clip = std::stoi(value());
         else if (a == "--yaw")
@@ -1116,20 +1164,62 @@ Options options(int argc, char **argv) {
         else if (a == "--help") {
             std::cout
                 << "Drag or arrows to orbit, wheel or W/S to dolly, A/D to turn, Q/E to shift focus up/down, "
-                   "Space to pause, B for rest pose, [/] to select clip, R to reset, Esc to exit.\n"
+                   "1 to walk, 2 to run, Space to pause, B for rest pose, R to reset, Esc to exit.\n"
                 << "Capture: --screenshot out.png --time 2 --width 960 --height 1200\n"
                 << "Loop: --frames-dir output --frames 120 --fps 24\n"
-                << "Options: --model file.glb --clip 0 --yaw 8 --pitch 4.5 --check\n";
+                << "Options: --model file.glb --clip 0 --yaw 53 --pitch 5 --switch-at 2.5 --check\n";
             std::exit(0);
         } else
             throw std::runtime_error("Unknown option: " + a);
     }
     require(o.width >= 64 && o.width <= 7680 && o.height >= 64 && o.height <= 4320 && o.frames > 0 &&
                 std::isfinite(o.fps) && o.fps > 0 && o.fps <= 240 && std::isfinite(o.time) &&
-                std::isfinite(o.yaw) && std::isfinite(o.pitch),
+                std::isfinite(o.yaw) && std::isfinite(o.pitch) && std::isfinite(o.switchAt),
             "Invalid capture dimensions or timeline");
     return o;
 }
+// Keep left and right steps in phase while mixing pose, cadence and ground speed.
+struct Playback {
+    Character &character;
+    int from;
+    double phase = 0, travel = 0, blend = 1;
+    explicit Playback(Character &c, double time) : character(c), from(c.activeClip) {
+        if (!c.clips.empty()) {
+            const auto &clip = c.clips[c.activeClip];
+            phase = clip.duration() > 0 ? time / clip.duration() : 0;
+            travel = time * clip.speedMps;
+        }
+    }
+    void select(int clip) {
+        if (clip < 0 || clip == character.activeClip)
+            return;
+        if (clip == from && blend < 1)
+            blend = 1 - blend;
+        else
+            blend = 0;
+        from = character.activeClip;
+        character.activeClip = clip;
+    }
+    double weight() const { return blend * blend * (3 - 2 * blend); }
+    void advance(double dt) {
+        if (character.clips.empty() || dt <= 0)
+            return;
+        const auto &a = character.clips[from];
+        const auto &b = character.clips[character.activeClip];
+        constexpr double fadeSeconds = .22;
+        const double before = blend;
+        blend = std::min(1., before + dt / fadeSeconds);
+        // Integral of smoothstep gives the same timing and travel at any refresh rate.
+        auto integral = [](double x) { return x * x * x * (1. - .5 * x); };
+        const double bTime = fadeSeconds * (integral(blend) - integral(before))
+                             + std::max(0., dt - fadeSeconds * (blend - before));
+        const double aTime = dt - bTime;
+        phase += (a.duration() > 0 ? aTime / a.duration() : 0)
+               + (b.duration() > 0 ? bTime / b.duration() : 0);
+        phase -= std::floor(phase);
+        travel += a.speedMps * aTime + b.speedMps * bTime;
+    }
+};
 struct Controls {
     float yaw, pitch, zoom = 1, pan = 0;
     bool dragging = false;
@@ -1168,8 +1258,15 @@ int main(int argc, char **argv) {
         glEnable(GL_MULTISAMPLE);
         Character character;
         character.initialize(o.model, o.clip);
-        if (o.check)
-            character.checkMotion();
+        const int walk = character.namedClip("Walk"), run = character.namedClip("Run");
+        if (o.check) {
+            int chosen = character.activeClip;
+            for (size_t i = 0; i < std::max<size_t>(1, character.clips.size()); ++i) {
+                character.activeClip = int(i);
+                character.checkMotion();
+            }
+            character.activeClip = chosen;
+        }
         Bounds bounds = character.playbackBounds();
         Studio studio;
         std::unique_ptr<CaptureTarget> capture;
@@ -1181,7 +1278,9 @@ int main(int argc, char **argv) {
             auto &c = *static_cast<Controls *>(glfwGetWindowUserPointer(w));
             c.zoom = std::clamp(c.zoom * float(std::exp(-.10 * amount)), .30f, 3.8f);
         });
-        double elapsed = o.time, last = glfwGetTime(), titleTime = last;
+        Playback playback(character, o.time);
+        double last = glfwGetTime(), titleTime = last;
+        bool switchedOffline = false;
         bool playing = true, rest = false;
         int frame = 0, titleFrames = 0;
         double benchmarkStart = 0.;
@@ -1203,18 +1302,29 @@ int main(int argc, char **argv) {
                 if (pressed(GLFW_KEY_B))
                     rest = !rest;
                 if (pressed(GLFW_KEY_R)) {
-                    elapsed = 0;
+                    playback.select(walk);
+                    playback.phase = playback.travel = 0;
+                    playback.blend = 1;
                     playing = true;
                     rest = false;
                     controls = Controls{glm::radians(o.yaw), glm::radians(o.pitch)};
                 }
                 if (!character.clips.empty()) {
+                    int selected = -1;
+                    if (pressed(GLFW_KEY_1))
+                        selected = walk;
+                    if (pressed(GLFW_KEY_2))
+                        selected = run;
                     int change = int(pressed(GLFW_KEY_RIGHT_BRACKET)) - int(pressed(GLFW_KEY_LEFT_BRACKET));
                     if (change) {
                         int n = int(character.clips.size());
-                        character.activeClip = (character.activeClip + change + n) % n;
-                        bounds = character.playbackBounds();
-                        elapsed = 0;
+                        selected = (character.activeClip + change + n) % n;
+                    }
+                    if (selected >= 0) {
+                        playback.select(selected);
+                        if (!playing)
+                            playback.blend = 1;
+                        rest = false;
                     }
                 }
                 controls.yaw += float(dt) * (int(down(GLFW_KEY_RIGHT) || down(GLFW_KEY_D)) -
@@ -1236,10 +1346,20 @@ int main(int argc, char **argv) {
                 controls.zoom = std::clamp(controls.zoom, .30f, 3.8f);
                 controls.pan = std::clamp(controls.pan, -.70f, .70f);
                 if (playing && !rest)
-                    elapsed += dt;
-            } else
-                elapsed = o.time + frame / o.fps;
-            character.updateAnimation(elapsed, rest);
+                    playback.advance(dt);
+            } else {
+                const double t = frame / o.fps;
+                const double step = frame > 0 ? 1. / o.fps : 0.;
+                if (o.switchAt >= 0 && !switchedOffline && t >= o.switchAt) {
+                    const double oldStep = std::clamp(o.switchAt - (t - step), 0., step);
+                    playback.advance(oldStep);
+                    playback.select(character.activeClip == walk ? run : walk);
+                    switchedOffline = true;
+                    playback.advance(step - oldStep);
+                } else
+                    playback.advance(step);
+            }
+            character.showPhase(playback.phase, playback.from, float(playback.weight()), rest);
             int w = o.width, height = o.height;
             if (!offline)
                 glfwGetFramebufferSize(window, &w, &height);
@@ -1259,7 +1379,7 @@ int main(int argc, char **argv) {
                                                 std::cos(controls.yaw) * std::cos(controls.pitch));
             mat4 vp = glm::perspective(verticalHalf * 2.f, aspect, h * .014f, h * 40.f) *
                       glm::lookAt(eye, center, vec3(0, 1, 0));
-            studio.render(character, bounds, vp, eye, offline ? capture->msaa : 0, w, height);
+            studio.render(character, bounds, vp, eye, offline ? capture->msaa : 0, w, height, playback.travel);
             if (offline && (!o.framesDir.empty() || (!o.screenshot.empty() && frame == 0))) {
                 auto pixels = capture->read();
                 if (!o.screenshot.empty() && frame == 0)
@@ -1289,7 +1409,7 @@ int main(int argc, char **argv) {
                     if (now - titleTime > .1)
                         t << "  |  " << std::fixed << std::setprecision(0) << titleFrames / (now - titleTime)
                           << " FPS";
-                    t << "  |  Space: play/pause   Drag: orbit   Wheel: zoom";
+                    t << "  |  1 Walk   2 Run   Space Pause   Drag Orbit";
                     glfwSetWindowTitle(window, t.str().c_str());
                     titleFrames = 0;
                     titleTime = now;

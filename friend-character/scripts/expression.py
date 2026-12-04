@@ -63,7 +63,7 @@ def neighboring_skin(adjacency, seed):
 
 
 def add_expression(mesh):
-    """Build and animate Blink on the source mesh. Basis remains the friend's exact mesh."""
+    """Add an editable eyelid shape to the untouched source basis."""
     data = mesh.data
     if len(data.vertices) != 11130:
         raise ValueError("The eyelid fit requires the original Character.blend vertex layout.")
@@ -114,9 +114,5 @@ def add_expression(mesh):
                 target.y = min(point.y, surface.y - .00115 * blend)
             blink.data[i].co = inverse @ target
 
-    # Six to eight frames per blink at 24 fps. The upper lid closes faster than it reopens.
-    for frame, value in ((1, 0), (19, 0), (21, .85), (22, 1), (24, .40), (27, 0),
-                         (85, 0), (87, .85), (88, 1), (90, .40), (93, 0), (121, 0)):
-        blink.value = value
-        blink.keyframe_insert(data_path="value", frame=frame, group="Eyelids")
+    blink.value = 0.0
     return blink

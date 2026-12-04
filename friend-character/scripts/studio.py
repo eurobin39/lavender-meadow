@@ -1,39 +1,69 @@
-"""A restrained plum-toned photo studio sized for the one-metre source character."""
+"""Full-figure tracking cameras, soft studio lights and stationary floor markings."""
 import bpy
-from mathutils import Vector
-from atelier_stage import cyclorama, botanicals, camera, light
+from atelier_stage import camera, light, material
 
 
-def studio_setup(scene):
-    initial=set(scene.objects)
-    cyclorama()
-    backdrop=bpy.data.materials['Set • mulberry air']
-    ramp=next(n.color_ramp for n in backdrop.node_tree.nodes if n.type=='VALTORGB')
-    for el,col in zip(ramp.elements,[(.085,.058,.094,1),(.101,.078,.145,1),(.042,.063,.12,1)]):
-        el.color=col
-    botanicals()
-    for ob in set(scene.objects)-initial:
-        ob.scale=(.57,.57,.57)
-        if ob.type!='MESH' or 'cyclorama' not in ob.name:
-            ob.location.x-=.035
-    light('01 • front silk',(-.72,-1.04,1.52),60,(1,.87,.82),1.0,focus=(0,-.045,.76))
-    light('02 • eye fill',(.57,-1.01,.92),32,(.88,.92,1),.85,focus=(0,-.06,.81))
-    light('03 • champagne rim',(.56,.36,1.45),45,(1,.83,.72),.62,focus=(0,0,.79))
-    light('04 • plum rim',(-.68,.37,1.14),23,(.83,.78,1),.59,focus=(0,0,.63))
-    light('05 • background wash',(-.73,.65,1.30),14,(.87,.66,.80),.75,focus=(-.2,1.6,.65))
-    world=bpy.data.worlds.new('Plum studio • ambient')
-    world.use_nodes=True
-    bg=world.node_tree.nodes['Background']
-    bg.inputs['Color'].default_value=(.24,.21,.25,1)
-    bg.inputs['Strength'].default_value=.40
-    scene.world=world
-    cams={
-        'portrait':camera('Portrait',(-.185,-1.49,.873),(-.063,-.034,.787),87,7.1),
-        'full':camera('Full figure',(-.19,-2.54,.67),(-.046,-.016,.516),76,8.0),
-    }
-    for c in cams.values():
-        c.data.clip_start=.018
-    # Keep the portrait focus on the artist's actual eyes just in front of the fringe.
-    cams['portrait'].data.dof.focus_distance=(cams['portrait'].location-Vector((-.006,-.086,.824))).length
-    cams['full'].data.dof.focus_distance=(cams['full'].location-Vector((0,-.06,.75))).length
-    return cams
+def floor():
+    bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, -.0008))
+    plane = bpy.context.object
+    plane.name = 'Studio floor · 0.5 m markings'
+    mat = material('Slate · studio floor', (.18, .16, .21), .78)
+    plane.data.materials.append(mat)
+    nodes = mat.node_tree.nodes
+    link = mat.node_tree.links.new
+    geometry = nodes.new('ShaderNodeNewGeometry')
+    xyz = nodes.new('ShaderNodeSeparateXYZ')
+    link(geometry.outputs['Position'], xyz.inputs[0])
+    periodic = nodes.new('ShaderNodeMath')
+    periodic.operation = 'PINGPONG'
+    periodic.inputs[1].default_value = .25
+    link(xyz.outputs['Y'], periodic.inputs[0])
+    ramp = nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].color = (.235, .217, .263, 1)
+    ramp.color_ramp.elements[1].position = .0032
+    ramp.color_ramp.elements[1].color = (.163, .145, .193, 1)
+    link(periodic.outputs[0], ramp.inputs[0])
+    camera_data = nodes.new('ShaderNodeCameraData')
+    distance = nodes.new('ShaderNodeMapRange')
+    distance.interpolation_type = 'SMOOTHERSTEP'
+    distance.inputs['From Min'].default_value = 2.65
+    distance.inputs['From Max'].default_value = 4.65
+    link(camera_data.outputs['View Distance'], distance.inputs['Value'])
+    fade = nodes.new('ShaderNodeMixRGB')
+    link(distance.outputs[0], fade.inputs[0])
+    link(ramp.outputs[0], fade.inputs[1])
+    fade.inputs[2].default_value = (.163, .145, .193, 1)
+    link(fade.outputs[0], nodes['Principled BSDF'].inputs['Base Color'])
+    return plane
+
+
+def studio_setup(scene, travel):
+    floor()
+    world = bpy.data.worlds.new('Studio ambient')
+    world.use_nodes = True
+    bg = world.node_tree.nodes['Background']
+    bg.inputs['Color'].default_value = (.31, .29, .38, 1)
+    bg.inputs['Strength'].default_value = .55
+    scene.world = world
+    focus = (0, -.015, .52)
+    lighting = (
+        ('Softbox · key', (-1.1, -1.35, 1.77), 99, (1, .89, .84), 1.20),
+        ('Softbox · fill', (.85, -.95, 1.10), 48, (.80, .89, 1), 1.05),
+        ('Softbox · rim', (.60, .63, 1.63), 76, (1, .82, .72), .78),
+        ('Softbox · edge', (-.83, .56, 1.33), 37, (.78, .81, 1), .75),
+    )
+    for name, position, power, color, size in lighting:
+        light(name, position, power, color, size, focus=focus).parent = travel
+
+    def tracking_camera(name, position, target, span):
+        cam = camera(name, position, target, 74, 8)
+        cam.parent = travel
+        cam.data.type = 'ORTHO'
+        cam.data.ortho_scale = span
+        cam.data.dof.use_dof = False
+        return cam
+
+    main = tracking_camera('Walk · tracking camera', (-1.58, -1.62, .83), (0, -.020, .485), 1.19)
+    side = tracking_camera('Run · tracking camera', (-2.03, -1.10, .79), (0, -.038, .485), 1.22)
+    scene.camera = main
+    return main, side

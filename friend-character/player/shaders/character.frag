@@ -30,11 +30,16 @@ void main() {
         float fill = max(dot(N, normalize(vec3(.75, .35, .55))), 0.);
         vec3 diffuse =
             vec3(.54, .55, .59) + vec3(.46, .43, .40) * incidence * visibility + vec3(.10, .10, .13) * fill;
-        vec3 halfVector = normalize(keyDirection + normalize(eye - worldPosition));
+        vec3 viewDirection = normalize(eye - worldPosition);
+        vec3 halfVector = normalize(keyDirection + viewDirection);
         float exponent = mix(112., 10., roughness);
         float highlight = pow(max(dot(N, halfVector), 0.), exponent) * visibility * incidence;
         vec3 gloss = mix(vec3(.028) * (1. - roughness), paint.rgb * .62, metallic);
-        color = paint.rgb * diffuse + gloss * highlight;
+        // A broad back light separates light hair and cloth from the cyclorama.
+        float silhouette = pow(1. - max(dot(N, viewDirection), 0.), 2.4);
+        float backLight = max(dot(N, normalize(vec3(.82, .67, -.66))), 0.);
+        vec3 rim = vec3(.125, .105, .135) * silhouette * backLight;
+        color = paint.rgb * (diffuse + rim) + gloss * highlight;
     }
     fragColor = vec4(toDisplay(color), alphaMode == 2 ? paint.a : 1.);
 }

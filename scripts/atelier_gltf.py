@@ -5,10 +5,16 @@ import struct
 import sys
 
 
-def promote_skin_meshes(path, destination):
+def promote_skin_meshes(path, destination, *, animation_extras=None):
     blob=Path(path).read_bytes()
     size=struct.unpack_from('<I',blob,12)[0]
     doc=json.loads(blob[20:20+size])
+    if animation_extras is not None:
+        animations = {clip['name']: clip for clip in doc.get('animations', [])}
+        if set(animations) != set(animation_extras):
+            raise ValueError(f'Exported animation names differ: {list(animations)}')
+        for name, metadata in animation_extras.items():
+            animations[name].setdefault('extras', {}).update(metadata)
     nodes=doc['nodes']
     # Mesh transforms are ignored for glTF skin deformation. Only relocate leaf
     # meshes that are not a skeleton joint and have no transform of their own.
