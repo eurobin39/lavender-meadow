@@ -1,4 +1,9 @@
-"""Retarget the CMU subject 35 captures onto the supplied Mixamo character.
+"""Retarget CMU subject 35's walk and jog onto the supplied Mixamo character.
+
+The Artist’s field entrance (Lost Ark official trailer, wl0q0xi10Ng) is
+our visual reference for the trailing arms and open hands. The jog times
+the shoulder lead, elbow reversal and passive wrist against each measured
+contralateral foot contact on this character.
 
 BVH channels come from Blender's own io_anim_bvh reader. World poses are
 sampled, mapped into the target bind bases, and written as local rotations.
@@ -525,6 +530,12 @@ class FittedCycle:
         # the capture skeleton. Account for that offset in an upright stance.
         bias = angles(16.7 if self.cycle.running else 13.5, 0, 0)
         chest = bias @ axes_q(p["LeftArm"] - p["RightArm"], torso) @ self.rest_back.inverted()
+        heading = chest.to_euler().z
+        if self.cycle.running:
+            # At left touchdown the right shoulder is already ahead, then the
+            # girdle unwinds into the opposite arm swing. The gaze stays steady.
+            lead = math.cos(2 * math.pi * (t + 0.012))
+            chest = Quaternion((0, 0, 1), math.radians(10.5) * lead) @ chest
         root = self.pelvis_position(p, t)
         rig.pelvis(root - rig.start("Hips"), hips)
         for label, influence in (("Spine", 0.92), ("Spine1", 1.0), ("Spine2", 1.0)):
@@ -533,7 +544,6 @@ class FittedCycle:
         a = Vector(self.head_axis)
         nod = math.atan2(-measured.y, measured.z) - math.atan2(-a.y, a.z)
         roll = math.atan2(measured.x, measured.z) - math.atan2(a.x, a.z)
-        heading = chest.to_euler().z
         head = Euler((-0.055 + nod * 0.65, roll * 0.8, heading * 0.3), "XYZ").to_quaternion()
         rig.orient("Neck", chest.slerp(head, 0.7), absolute=True)
         rig.orient("Head", head, absolute=True)
@@ -576,6 +586,42 @@ class FittedCycle:
         # planted shape is exactly the one used by the measured support solver.
         rig.orient(side + "ToeBase", Quaternion((1, 0, 0), toe_angle))
 
+    def running_arm_angles(self, phase, captured_upper, captured_lower):
+        # The contact beat drives the shoulder first; the forearm reaches the
+        # end of its arc shortly after. Keep the small measured asymmetries.
+        humerus = math.atan2(-captured_upper.y, -captured_upper.z)
+        captured_flex = captured_upper.angle(captured_lower)
+
+        def drive(phase, lag):
+            return -math.cos(2 * math.pi * (phase - lag))
+
+        def upper_at(phase):
+            return math.radians(-24.5 + 32 * drive(phase, 0.058)) + 0.15 * (
+                humerus - math.radians(-25 + 17 * drive(phase, -0.09))
+            )
+
+        def lower_at(phase):
+            bend = math.radians(78 + 22.5 * drive(phase, 0.081)) + 0.23 * (
+                captured_flex - math.radians(104)
+            )
+            return upper_at(phase - 0.042) + bend
+
+        return upper_at(phase), lower_at(phase), lower_at(phase - 0.047)
+
+    def running_arm(self, p, side, captured_upper, captured_lower):
+        phase = self.cycle.phase(side, p.phase)
+        sign = 1 if side == "Left" else -1
+        alpha, beta, delayed = self.running_arm_angles(phase, captured_upper, captured_lower)
+        rear = 0.5 + 0.5 * math.cos(2 * math.pi * (phase - 0.058))
+
+        def direction(pitch, lateral):
+            planar = math.sqrt(1 - lateral * lateral)
+            return Vector((lateral, -planar * math.sin(pitch), -planar * math.cos(pitch)))
+
+        upper = direction(alpha, 0.42 * captured_upper.x + sign * (0.09 + 0.115 * rear))
+        lower = direction(beta, 0.35 * captured_lower.x + sign * (-0.105 + 0.25 * rear))
+        return upper, lower, beta - delayed
+
     def arm(self, p, side, offset=None):
         rig, run = self.rig, self.cycle.running
         sign = 1 if side == "Left" else -1
@@ -584,8 +630,11 @@ class FittedCycle:
         captured_upper = segment(p, side, "Arm", "ForeArm")
         captured_lower = segment(p, side, "ForeArm", "Hand")
         upper, lower = captured_upper.copy(), captured_lower.copy()
-        # The cape and fur cuffs are broader than the performer's clothes.
-        # Swing both segments as a unit so the measured elbow bend survives.
+        wrist_drag = 0.0
+        if run:
+            upper, lower, wrist_drag = self.running_arm(p, side, captured_upper, captured_lower)
+        # Rotate both segments together to clear this costume's thicker
+        # cuff without changing the elbow bend or shortening the arm.
         reach = (rig.start(side + "ForeArm") - rig.start(side + "Arm")).length * upper + (
             rig.start(wrist) - rig.start(side + "ForeArm")
         ).length * lower
@@ -605,7 +654,13 @@ class FittedCycle:
         chest = axes_q(p["LeftArm"] - p["RightArm"], mid(p, "Arm") - mid(p, "UpLeg"))
         clavicle = chest.inverted() @ segment(p, side, "Shoulder", "Arm")
         joint = self.shoulder_axis[side].rotation_difference(clavicle)
-        rig.orient(side + "Shoulder", Quaternion().slerp(joint, 0.8))
+        shoulder = Quaternion().slerp(joint, 0.8)
+        if run:
+            shoulder = (
+                Quaternion((0, 0, 1), math.radians(4.5) * math.cos(2 * math.pi * (p.phase + 0.016)))
+                @ shoulder
+            )
+        rig.orient(side + "Shoulder", shoulder)
         for start, end, axis, roll in [
             ("Arm", "ForeArm", upper, 0.0),
             ("ForeArm", "Hand", lower, 0.48 * pronation),
@@ -619,12 +674,28 @@ class FittedCycle:
             )
         # CMU tracks the hand and thumb. Carry their recorded bend and roll
         # through the fitted forearm, then relax the untracked finger joints.
-        hand = turn @ captured_lower.lerp(raw_hand, 0.45 if run else 0.65).normalized()
+        if run:
+            # Transfer the measured small wrist action into the wider forearm
+            # arc, then apply a delayed response as the cuff reverses.
+            ref = captured_lower.rotation_difference(lower) @ raw_hand
+            hand = Quaternion((1, 0, 0), wrist_drag) @ lower.lerp(ref, 0.36).normalized()
+        else:
+            hand = turn @ captured_lower.lerp(raw_hand, 0.65).normalized()
         # A runner carries a slightly pronated, cupped hand. Sharing a little
         # of this turn with the forearm keeps the thumb-index arc relaxed.
-        palm_neutral = Vector((-sign, -0.13, -0.30 if run else -0.10)).normalized()
+        palm_drop = -0.10
+        if run:
+            trailing = 0.5 + 0.5 * math.cos(2 * math.pi * (self.cycle.phase(side, p.phase) - 0.11))
+            palm_drop = -0.22 - 0.25 * trailing
+        palm_neutral = Vector((-sign, -0.13, palm_drop)).normalized()
         plane = Quaternion(hand, 0.68 * spin) @ palm_neutral
         rig.orient(wrist, basis(hand, plane) @ basis(forward, palm).inverted(), absolute=True)
+        visible_release = 0.0
+        if run:
+            # The right fingers open into their forward pass in the footage.
+            # The two hands retain different, relaxed silhouettes.
+            release_phase = 0.82 if side == "Right" else 0.33
+            visible_release = (0.5 + 0.5 * math.cos(2 * math.pi * (p.phase - release_phase))) ** 2
         tension = self.hand_tension[side]
         for i, digit in enumerate(("Index", "Middle", "Ring", "Pinky")):
             base = wrist + digit
@@ -637,6 +708,7 @@ class FittedCycle:
                 curl = (
                     (33 if run and side == "Right" else 31 if run else 18)
                     + 3.2 * i
+                    - visible_release * (8 if side == "Right" else 5)
                     + (1.7 if run else 2.8) * release
                 ) * strength
                 spread = (3, 1, -1.3, -4.5)[i] if j == 1 else 0.0
@@ -667,9 +739,19 @@ class FittedCycle:
         yaw = self.pelvis_rotation(previous).to_euler().z
         bob = (mid(previous, "UpLeg").z - self.center.z) * 95
         for sign, letter in [(1, "L"), (-1, "R")]:
+            # The mantle is caught by the retreating sleeve, lifts a moment
+            # later, then settles as the elbow comes forward again.
+            trail = 0.0
+            if run:
+                own_step = t - (self.cycle.right if sign < 0 else 0.0)
+                trail = (0.5 + 0.5 * math.cos(2 * math.pi * (own_step - 0.068))) ** 1.5
             rig.orient(
                 "Cape." + letter,
-                angles((12 if run else 6) + bob, sign * 4, math.degrees(yaw) * 0.24),
+                angles(
+                    (12 if run else 6) + bob + 14 * trail,
+                    sign * (4 - 5 * trail),
+                    math.degrees(yaw) * 0.24,
+                ),
             )
             rig.orient(
                 "Hair." + letter, angles((4 if run else 1) + bob * 0.7, 0, math.degrees(yaw) * 0.32)
