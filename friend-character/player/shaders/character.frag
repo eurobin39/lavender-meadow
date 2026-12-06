@@ -10,6 +10,7 @@ uniform sampler2D baseColorMap;
 uniform vec3 keyDirection;
 uniform vec3 eye;
 uniform bool unlit;
+uniform bool outdoors;
 uniform int alphaMode;
 uniform float alphaCutoff;
 uniform float roughness;
@@ -39,6 +40,11 @@ void main() {
         float silhouette = pow(1. - max(dot(N, viewDirection), 0.), 2.4);
         float backLight = max(dot(N, normalize(vec3(.82, .67, -.66))), 0.);
         vec3 rim = vec3(.125, .105, .135) * silhouette * backLight;
+        if (outdoors) {
+            vec3 hemisphere = mix(vec3(.30, .30, .23), vec3(.52, .57, .68), N.y * .5 + .5);
+            diffuse = hemisphere + vec3(.76, .64, .48) * incidence * visibility;
+            rim = vec3(.11, .084, .048) * silhouette * incidence * visibility;
+        }
         color = paint.rgb * (diffuse + rim) + gloss * highlight;
     }
     fragColor = vec4(toDisplay(color), alphaMode == 2 ? paint.a : 1.);

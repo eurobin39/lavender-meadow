@@ -1,4 +1,8 @@
-# Artist character - first shape study
+# Lavender Meadow
+
+The brushless character from the supplied Blender project can be played in a streaming lavender landscape. Open `runtime/Lavender Meadow.app` on Apple silicon, or build the player from source using `friend-character/player/실행.command`. Walk with WASD, hold Shift to run and drag to turn the camera. [Player and controls](friend-character/player/README.md) · [Gameplay video](friend-character/player/Meadow.mp4)
+
+## Artist character — first shape study
 
 An editable Blender bust made from a new scene, using the supplied Lost Ark Artist image as a visual reference. The first review focuses on the face, ivory hair, rabbit-ear silhouette, navy ribbons and white upper garment.
 

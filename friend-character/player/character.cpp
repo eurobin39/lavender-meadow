@@ -33,6 +33,8 @@
 #include <filesystem>
 #include <memory>
 #include <utility>
+#include "meadow_scene.hpp"
+#include "meadow_controller.hpp"
 namespace fs = std::filesystem;
 using glm::mat4;
 using glm::quat;
@@ -497,7 +499,18 @@ struct Character {
             return applyPose(rest);
         applyPose(samplePose(activeClip, atEndKey ? clips[activeClip].end : clipTime(elapsed, activeClip)));
     }
-    void showPhase(double phase, int from, float weight, bool bindPose) {
+    static void mixPose(std::vector<LocalState> &target, const std::vector<LocalState> &source, float weight) {
+        for (size_t i = 0; i < target.size(); ++i) {
+            target[i].translation = glm::mix(source[i].translation, target[i].translation, weight);
+            target[i].scale = glm::mix(source[i].scale, target[i].scale, weight);
+            target[i].rotation = shortestSlerp(source[i].rotation, target[i].rotation, weight);
+            for (size_t k = 0; k < target[i].morphWeights.size(); ++k)
+                target[i].morphWeights[k] = glm::mix(source[i].morphWeights[k], target[i].morphWeights[k], weight);
+        }
+    }
+    void showPhase(double phase, int from, float weight, bool bindPose,
+                   const std::vector<LocalState> *idle = nullptr, float moving = 1) {
+        if (idle && moving <= .0001f) return applyPose(*idle);
         if (bindPose || clips.empty())
             return applyPose(rest);
         phase -= std::floor(phase);
@@ -509,17 +522,12 @@ struct Character {
             const double aligned = phase + (c.rightStrike-strike)*arc*arc;
             return samplePose(index, c.start + float(aligned * c.duration()));
         };
-        auto target = atPhase(activeClip);
-        if (weight < 1.f && from != activeClip) {
+        auto target = atPhase(weight <= 0 ? from : activeClip);
+        if (weight > 0 && weight < 1.f && from != activeClip) {
             auto source = atPhase(from);
-            for (size_t i = 0; i < target.size(); ++i) {
-                target[i].translation = glm::mix(source[i].translation, target[i].translation, weight);
-                target[i].scale = glm::mix(source[i].scale, target[i].scale, weight);
-                target[i].rotation = shortestSlerp(source[i].rotation, target[i].rotation, weight);
-                for (size_t k = 0; k < target[i].morphWeights.size(); ++k)
-                    target[i].morphWeights[k] = glm::mix(source[i].morphWeights[k], target[i].morphWeights[k], weight);
-            }
+            mixPose(target, source, weight);
         }
+        if (idle && moving < 1.f) mixPose(target, *idle, moving);
         applyPose(target);
     }
     std::vector<mat4> updateSkinning(int meshNode) const {
@@ -774,20 +782,22 @@ struct Character {
                 visit(node);
         require(!primitives.empty(), "Model has no drawable mesh primitives");
     }
+    vec3 cpuVertex(const Primitive &p, size_t i, const std::vector<mat4> &palette) const {
+        vec4 value(p.morphed.empty() ? p.positions[i] : p.morphed[i].position, 1);
+        if (!palette.empty()) {
+            vec4 blend(0);
+            for (int j = 0; j < 4; j++)
+                blend += p.weights[i][j] * (palette[p.joints[i][j]] * value);
+            value = blend;
+        }
+        return vec3(global[p.node] * value);
+    }
     std::vector<vec3> cpuPositions(const Primitive &p) const {
         std::vector<vec3> result;
         result.reserve(p.positions.size());
-        auto palette = updateSkinning(p.node);
-        for (size_t i = 0; i < p.positions.size(); i++) {
-            vec4 value(p.morphed.empty() ? p.positions[i] : p.morphed[i].position, 1);
-            if (!palette.empty()) {
-                vec4 blend(0);
-                for (int j = 0; j < 4; j++)
-                    blend += p.weights[i][j] * (palette[p.joints[i][j]] * value);
-                value = blend;
-            }
-            result.push_back(vec3(global[p.node] * value));
-        }
+        const auto palette = updateSkinning(p.node);
+        for (size_t i = 0; i < p.positions.size(); i++)
+            result.push_back(cpuVertex(p, i, palette));
         return result;
     }
 
@@ -898,7 +908,7 @@ struct Character {
         std::cerr << model.animations[activeClip].name << " QA: " << initial.size() << " vertices, sampled travel " << movement
                   << ", loop error " << closure << "\n";
     }
-    void render(const mat4 &vp, const mat4 &lightVP, const mat4 &actor, vec3 key, vec3 eye, bool depthOnly) {
+    void render(const mat4 &vp, const mat4 &lightVP, const mat4 &actor, vec3 key, vec3 eye, bool depthOnly, bool outdoors = false) {
         const GLuint pass = depthOnly ? depthProgram : program;
         glUseProgram(pass);
         auto loc = [&](const char *n) { return glGetUniformLocation(pass, n); };
@@ -906,6 +916,7 @@ struct Character {
         glUniformMatrix4fv(loc("lightVP"), 1, GL_FALSE, glm::value_ptr(lightVP));
         glUniform3fv(loc("eye"), 1, glm::value_ptr(eye));
         glUniform3fv(loc("keyDirection"), 1, glm::value_ptr(key));
+        glUniform1i(loc("outdoors"), outdoors);
         glUniform1i(loc("baseColorMap"), 0);
         glUniform1i(loc("palette"), 1);
         glUniform1i(loc("shadowMap"), 2);
@@ -1005,13 +1016,14 @@ struct Character {
 };
 struct CaptureTarget {
     GLuint msaa = 0, color = 0, depth = 0, resolve = 0, resolved = 0;
+    GLuint gradeProgram = 0, hdrFbo = 0, hdrTexture = 0, resolvedDepth = 0, screenVao = 0;
     int width, height;
-    CaptureTarget(int w, int h) : width(w), height(h) {
+    CaptureTarget(int w, int h, GLuint grade = 0) : gradeProgram(grade), width(w), height(h) {
         glGenFramebuffers(1, &msaa);
         glBindFramebuffer(GL_FRAMEBUFFER, msaa);
         glGenRenderbuffers(1, &color);
         glBindRenderbuffer(GL_RENDERBUFFER, color);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8, w, h);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, grade ? GL_RGBA16F : GL_RGBA8, w, h);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
         glGenRenderbuffers(1, &depth);
         glBindRenderbuffer(GL_RENDERBUFFER, depth);
@@ -1027,11 +1039,53 @@ struct CaptureTarget {
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, resolved);
         require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
                 "Resolve framebuffer incomplete");
+        if (gradeProgram) {
+            glGenVertexArrays(1, &screenVao);
+            glGenFramebuffers(1, &hdrFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, hdrFbo);
+            glGenTextures(1, &hdrTexture);
+            glBindTexture(GL_TEXTURE_2D, hdrTexture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrTexture, 0);
+            glGenTextures(1, &resolvedDepth);
+            glBindTexture(GL_TEXTURE_2D, resolvedDepth);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, resolvedDepth, 0);
+            require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+                    "Meadow high-dynamic-range framebuffer incomplete");
+        }
     }
     void resolveImage() const {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, msaa);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve);
-        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gradeProgram ? hdrFbo : resolve);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                          GL_COLOR_BUFFER_BIT | (gradeProgram ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+        if (gradeProgram) {
+            glBindFramebuffer(GL_FRAMEBUFFER, resolve);
+            glViewport(0, 0, width, height);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, hdrTexture);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, resolvedDepth);
+            glActiveTexture(GL_TEXTURE0);
+            glUseProgram(gradeProgram);
+            glUniform1i(glGetUniformLocation(gradeProgram, "sceneDepth"), 1);
+            glBindVertexArray(screenVao);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glBindVertexArray(0);
+            glEnable(GL_DEPTH_TEST);
+        }
         glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1052,6 +1106,12 @@ struct CaptureTarget {
         return top;
     }
     void cleanup() {
+        if (gradeProgram) {
+            glDeleteVertexArrays(1, &screenVao);
+            glDeleteFramebuffers(1, &hdrFbo);
+            glDeleteTextures(1, &hdrTexture);
+            glDeleteTextures(1, &resolvedDepth);
+        }
         glDeleteFramebuffers(1, &msaa);
         glDeleteFramebuffers(1, &resolve);
         glDeleteRenderbuffers(1, &color);
@@ -1137,20 +1197,29 @@ struct Options {
     float yaw = 53.f, pitch = 5.f;
     double fps = 24, time = 0, switchAt = -1;
     bool check = false, sequence = false, travelShot = false, directed = true;
-    fs::path model, screenshot, framesDir;
+    bool meadow = false, demo = false;
+    glm::dvec2 spawn{meadow::pathX(-79.), -79.};
+    fs::path model, screenshot, framesDir, rawFrames;
 };
 Options options(int argc, char **argv) {
     Options o;
+    o.meadow = argc == 1;
+    bool sizedX = false, sizedY = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto value = [&]() {
             require(i + 1 < argc, "Missing value after " + a);
             return std::string(argv[++i]);
         };
-        if (a == "--width")
-            o.width = std::stoi(value());
-        else if (a == "--height")
-            o.height = std::stoi(value());
+        if (a.compare(0,5,"-psn_")==0) o.meadow = true;
+        else if (a == "--meadow") o.meadow = true;
+        else if (a == "--studio") o.meadow = false;
+        else if (a == "--demo") o.meadow = o.demo = true;
+        else if (a == "--spawn") {
+            o.spawn.x = std::stod(value());
+            o.spawn.y = std::stod(value());
+        } else if (a == "--width") { o.width = std::stoi(value()); sizedX = true; }
+        else if (a == "--height") { o.height = std::stoi(value()); sizedY = true; }
         else if (a == "--frames") {
             o.frames = std::stoi(value());
             o.sequence = true;
@@ -1169,7 +1238,11 @@ Options options(int argc, char **argv) {
             o.directed = true;
         else if (a == "--model")
             o.model = value();
-        else if (a == "--frames-dir") {
+        else if (a == "--rgb24") {
+            o.rawFrames = value();
+            o.sequence = true;
+            o.meadow = true;
+        } else if (a == "--frames-dir") {
             o.framesDir = value();
             o.sequence = true;
         } else if (a == "--screenshot")
@@ -1180,15 +1253,20 @@ Options options(int argc, char **argv) {
             o.check = true;
         else if (a == "--help") {
             std::cout
-                << "Drag or arrows to orbit, wheel or W/S to dolly, A/D to turn, Q/E to shift focus up/down, "
+                << "Meadow (default): WASD move, Shift run, drag to orbit, wheel zoom, R return, Esc exit. --demo for guided walk.\n"
+                << "Studio (--studio): Drag or arrows to orbit, wheel or W/S to dolly, A/D to turn, Q/E to shift focus up/down, "
                    "1 to walk, 2 to run, C for tracking camera, Space to pause, B for rest pose, R to reset, Esc to exit.\n"
                 << "Capture: --screenshot out.png --time 2 --width 960 --height 1200\n"
-                << "Loop: --frames-dir output --frames 120 --fps 24\n"
+                << "Loop: --frames-dir output --frames 120 --fps 24 (meadow RGB video stream: --rgb24 file)\n"
                 << "Options: --model file.glb --clip 0 --yaw 53 --pitch 5 --switch-at 5 --directed --travel-shot --check\n";
             std::exit(0);
         } else
             throw std::runtime_error("Unknown option: " + a);
     }
+    require(o.rawFrames.empty() || o.meadow, "--rgb24 records the meadow scene");
+    if (o.meadow && !sizedX) o.width = 1280;
+    if (o.meadow && !sizedY) o.height = 760;
+    require(std::isfinite(o.spawn.x) && std::isfinite(o.spawn.y), "Invalid spawn");
     require(o.width >= 64 && o.width <= 7680 && o.height >= 64 && o.height <= 4320 && o.frames > 0 &&
                 std::isfinite(o.fps) && o.fps > 0 && o.fps <= 240 && std::isfinite(o.time) &&
                 std::isfinite(o.yaw) && std::isfinite(o.pitch) && std::isfinite(o.switchAt),
@@ -1328,6 +1406,148 @@ void writeFrame(const fs::path &path, int w, int h, const std::vector<unsigned c
     require(stbi_write_png(path.string().c_str(), w, h, 3, pixels.data(), w * 3) != 0,
             "Could not write " + path.string());
 }
+#include "meadow_footing.hpp"
+
+static void playMeadow(GLFWwindow *window, Character &character, const Bounds &bounds,
+                       const Options &o, bool offline) {
+    std::ofstream rawFrames;
+    if (!o.rawFrames.empty()) {
+        rawFrames.open(o.rawFrames, std::ios::binary);
+        require(rawFrames.is_open(), "Could not open RGB recording " + o.rawFrames.string());
+    }
+    if (!o.framesDir.empty()) stbi_write_png_compression_level = 2;
+    meadow::Scene scene(resourceRoot);
+    const GLuint lens = meadow::program(resourceRoot,"meadow_lens");
+    meadow::Controller driver;
+    const int walk = character.namedClip("Walk"), run = character.namedClip("Run");
+    require(walk >= 0 && run >= 0, "The meadow character needs Walk and Run clips.");
+    const auto &w = character.clips[walk], &r = character.clips[run];
+    driver.configureGaits(bounds.height(), w.speedMps, w.duration(), r.speedMps, r.duration(), w.rightStrike);
+    driver.reset(o.spawn, 0, o.demo);
+    character.activeClip = run;
+    FootContact feet(character);
+    MeadowFooting footing(character,feet,bounds.height(),w.stance,r.stance);
+    auto idle = character.samplePose(walk, w.start);
+    Character::mixPose(idle, character.samplePose(walk, w.start + float(w.duration() * w.rightStrike)), .5f);
+    // Keep the relaxed arm carriage of the walk while the standing spine
+    // and gaze return toward the character artist's neutral alignment.
+    for (size_t i=0; i<idle.size(); ++i) {
+        const auto& full=character.model.nodes[i].name;
+        const auto colon=full.rfind(':');
+        const auto joint=full.substr(colon==std::string::npos?0:colon+1);
+        if (joint=="Spine1" || joint=="Spine2" || joint=="Neck" || joint=="Head")
+            idle[i].rotation=shortestSlerp(character.rest[i].rotation,idle[i].rotation,.45f);
+    }
+    glfwSetWindowUserPointer(window, &driver);
+    glfwSetScrollCallback(window, [](GLFWwindow *window, double, double delta) {
+        static_cast<meadow::Controller *>(glfwGetWindowUserPointer(window))->zoom(delta);
+    });
+    glfwSetWindowTitle(window, "Lavender Meadow   |   WASD  Move      Shift  Run      Drag  Orbit      Scroll  Zoom");
+    auto down = [&](int key){ return glfwGetKey(window, key) == GLFW_PRESS; };
+    double elapsed = std::max(0., o.time);
+    auto sampleGait = [&] {
+        character.showPhase(driver.phase, walk, float(driver.runBlend), false, &idle, float(driver.movingWeight));
+    };
+    if (o.demo && elapsed > 0) {
+        // A still at an arbitrary time needs the same recent heel/toe
+        // contacts as continuous playback. Older poses have left support.
+        const double history = std::min(elapsed, 1.5);
+        driver.stepDemo(elapsed-history);
+        meadow::Frame warmup{};
+        for (double left=history; left>1.e-9; left-=1./60.) {
+            const double advance=std::min(left,1./60.);
+            driver.stepDemo(advance);
+            sampleGait();
+            footing.place(character,warmup,driver,advance);
+        }
+    }
+    if (!o.directed) driver.setView(glm::radians(double(o.yaw)), glm::radians(double(o.pitch)));
+    bool wasDragging = false, resetHeld = false;
+    double mouseX = 0, mouseY = 0, last = glfwGetTime(), benchmarkStart = last;
+    int count = 0;
+    std::unique_ptr<CaptureTarget> surface;
+    while (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        const double now = glfwGetTime();
+        const double dt = offline ? (count == 0 ? 0. : 1./o.fps) : std::clamp(now-last, 0., .20);
+        last = now;
+        int fbWidth = o.width, fbHeight = o.height;
+        if (!offline) {
+            glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
+            if (fbWidth < 1 || fbHeight < 1) { glfwWaitEvents(); continue; }
+            if (down(GLFW_KEY_ESCAPE)) break;
+            const bool reset = down(GLFW_KEY_R);
+            if (reset && !resetHeld) { driver.reset(o.spawn, 0, o.demo); footing.reset(); }
+            resetHeld = reset;
+            double x, y;
+            glfwGetCursorPos(window, &x, &y);
+            const bool dragging = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+            if (dragging && wasDragging) driver.orbit((mouseX-x)*.0042, (y-mouseY)*.0034);
+            driver.orbit((down(GLFW_KEY_LEFT)-down(GLFW_KEY_RIGHT))*1.65*dt,
+                         (down(GLFW_KEY_UP)-down(GLFW_KEY_DOWN))*.8*dt);
+            mouseX = x; mouseY = y; wasDragging = dragging;
+        }
+        if (o.demo) driver.stepDemo(dt);
+        else {
+            meadow::Input input;
+            input.forward = down(GLFW_KEY_W)-down(GLFW_KEY_S);
+            input.right = down(GLFW_KEY_D)-down(GLFW_KEY_A);
+            input.sprint = down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT);
+            driver.step(dt,input);
+        }
+        elapsed += dt;
+        sampleGait();
+        const double scale = offline ? 1. : std::min({1., 1600./fbWidth, 1000./fbHeight});
+        const int rw = std::max(1, int(fbWidth * scale)), rh = std::max(1,int(fbHeight * scale));
+        if (!surface || surface->width != rw || surface->height != rh) {
+            if (surface) surface->cleanup();
+            surface = std::make_unique<CaptureTarget>(rw,rh,lens);
+        }
+        const auto f = scene.frame(driver.actorWorld,driver.eyeWorld,driver.targetWorld,elapsed,float(rw)/rh);
+        const mat4 actor = footing.place(character,f,driver,dt);
+        scene.render(f,surface->msaa,rw,rh,[&](bool depth) {
+            character.render(depth ? f.lightVP : f.vp, f.lightVP, actor, f.sun, f.eye, depth, true);
+        });
+        if (!offline) {
+            surface->resolveImage();
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+            glBlitFramebuffer(0,0,rw,rh,0,0,fbWidth,fbHeight,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+            glfwSwapBuffers(window);
+        } else if (rawFrames.is_open() || !o.framesDir.empty() || (count==0 && !o.screenshot.empty())) {
+            auto pixels = surface->read();
+            if (rawFrames.is_open()) {
+                rawFrames.write(reinterpret_cast<const char *>(pixels.data()), std::streamsize(pixels.size()));
+                require(bool(rawFrames), "Could not write RGB recording");
+            }
+            if (count==0 && !o.screenshot.empty()) writeFrame(o.screenshot,rw,rh,pixels);
+            if (!o.framesDir.empty()) {
+                std::ostringstream name;
+                name << "frame_" << std::setfill('0') << std::setw(4) << count+1 << ".png";
+                writeFrame(o.framesDir/name.str(),rw,rh,pixels);
+            }
+        } else surface->completeFrame();
+        const auto error = glGetError();
+        require(error == GL_NO_ERROR,"Meadow OpenGL error " + std::to_string(error));
+        if (count==0) { glFinish(); benchmarkStart=glfwGetTime(); }
+        ++count;
+        if (offline && count >= o.frames) break;
+    }
+    if (rawFrames.is_open()) {
+        rawFrames.close();
+        require(!rawFrames.fail(), "Could not finish RGB recording");
+    }
+    if (surface) surface->cleanup();
+    glDeleteProgram(lens);
+    if (offline) {
+        std::cerr << "Meadow: " << count << " frames, actor (" << driver.actorWorld.x << ", "
+                  << driver.actorWorld.y << ", " << driver.actorWorld.z << "), travelled "
+                  << driver.travelled << " m";
+        if (count>1) std::cerr << ", " << (count-1)/(glfwGetTime()-benchmarkStart) << " fps";
+        std::cerr << "\n";
+    }
+    glfwSetWindowUserPointer(window,nullptr);
+}
+
 int main(int argc, char **argv) {
     GLFWwindow *window = nullptr;
     try {
@@ -1335,8 +1555,10 @@ int main(int argc, char **argv) {
         fs::path binaryRoot = fs::absolute(argv[0]).parent_path();
         resourceRoot = fs::exists(binaryRoot.parent_path() / "shaders") ? binaryRoot.parent_path()
                                                                         : fs::path(PLAYER_DIRECTORY);
+        const fs::path bundle = binaryRoot.parent_path() / "Resources";
+        if (fs::exists(bundle / "shaders")) resourceRoot = bundle;
         if (o.model.empty())
-            o.model = resourceRoot.parent_path() / "Character.glb";
+            o.model = (fs::exists(resourceRoot / "Character.glb") ? resourceRoot : resourceRoot.parent_path()) / "Character.glb";
         bool offline = o.check || o.sequence || !o.screenshot.empty();
         if (!o.framesDir.empty())
             fs::create_directories(o.framesDir);
@@ -1345,7 +1567,7 @@ int main(int argc, char **argv) {
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_SAMPLES, 4);
+        glfwWindowHint(GLFW_SAMPLES, o.meadow ? 0 : 4);
         glfwWindowHint(GLFW_VISIBLE, offline ? GL_FALSE : GL_TRUE);
         window = glfwCreateWindow(o.width, o.height, "Character", nullptr, nullptr);
         require(window != nullptr, "Could not create OpenGL window");
@@ -1367,6 +1589,13 @@ int main(int argc, char **argv) {
             character.activeClip = chosen;
         }
         Bounds bounds = character.playbackBounds();
+        if (o.meadow) {
+            playMeadow(window, character, bounds, o, offline);
+            character.cleanup();
+            glfwDestroyWindow(window);
+            glfwTerminate();
+            return 0;
+        }
         Studio studio;
         std::unique_ptr<CaptureTarget> capture;
         if (offline)
