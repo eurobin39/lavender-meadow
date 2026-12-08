@@ -1,5 +1,6 @@
 #include "meadow_vegetation.hpp"
 #include "meadow_common.hpp"
+#include "meadow_sculpture.hpp"
 #include "meadow_planting.hpp"
 #include "meadow_terrain.hpp"
 #include <glm/gtc/type_ptr.hpp>
@@ -460,6 +461,7 @@ struct Vegetation::Impl {
         if (!onlyShadow)
             glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         glUseProgram(shader);
+        if (!onlyShadow) bindSculptureLight(shader,f);
         glUniformMatrix4fv(vp, 1, GL_FALSE, glm::value_ptr(onlyShadow ? f.lightVP : f.vp));
         glUniformMatrix4fv(light, 1, GL_FALSE, glm::value_ptr(f.lightVP));
         glUniform3fv(eye, 1, glm::value_ptr(f.eye));

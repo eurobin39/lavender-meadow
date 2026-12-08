@@ -1,5 +1,6 @@
 #version 330 core
 #include "lighting.glsl"
+#include "meadow_sculpture.glsl"
 in vec3 worldPos, worldNormal, dye;
 in vec2 texcoord;
 in float relativeHeight;
@@ -46,6 +47,7 @@ void main(){
         if(all(greaterThan(p,vec3(0))) && all(lessThan(p,vec3(1))))
             visibility=texture(shadowMap,vec3(p.xy,p.z-.0011));
     }
+    visibility*=sculptureSun(worldPos,vec3(0,1,0),sun);
     float lightTerm=.69;
     if(mode==0){
         vec3 n=normalize(worldNormal);

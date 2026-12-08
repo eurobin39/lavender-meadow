@@ -1,7 +1,8 @@
 #version 330 core
 in vec2 uv;
 out vec4 color;
-uniform sampler2D sceneColor, sceneDepth;
+uniform sampler2D sceneColor, sceneDepth, bloomImage;
+uniform bool useBloom, useAO;
 
 vec3 linearLight(vec3 displayColor) {
     return mix(displayColor / 12.92, pow(max((displayColor + .055) / 1.055, 0.), vec3(2.4)),
@@ -42,20 +43,12 @@ float contactLight(vec3 center, vec2 size) {
     return 1.-min(.29,.64*occlusion/8.);
 }
 void main() {
-    vec2 pixel = 1. / vec2(textureSize(sceneColor, 0));
     vec3 base = linearLight(texture(sceneColor, uv).rgb);
     vec2 size = vec2(textureSize(sceneColor, 0));
     vec3 center = viewPosition(uv, size);
-    if (-center.z < 24.) base *= mix(contactLight(center, size),1.,smoothstep(12.,24.,-center.z));
-    // A small lens diffusion kernel picks up sunlit hair, limestone and petals.
-    vec3 glow = vec3(0);
-    const vec2 taps[8] = vec2[8](vec2(1,0),vec2(.707,.707),vec2(0,1),vec2(-.707,.707),
-                                  vec2(-1,0),vec2(-.707,-.707),vec2(0,-1),vec2(.707,-.707));
-    for (int i=0; i<8; ++i) {
-        vec3 sampleLight = linearLight(texture(sceneColor, uv + taps[i] * pixel * 3.2).rgb);
-        glow += sampleLight * smoothstep(.66, 1.18, dot(sampleLight, luminance));
-    }
-    vec3 light = base * vec3(1.038,1.012,.985) + (.038/8.)*glow;
+    if (useAO && -center.z < 24.) base *= mix(contactLight(center, size),1.,smoothstep(12.,24.,-center.z));
+    vec3 light = base * vec3(1.038,1.012,.985);
+    if (useBloom) light += .26 * texture(bloomImage,uv).rgb;
     float y = dot(light, luminance);
     float shoulder = y < .69 ? y : .69 + .34 * (1.-exp(-max(0., y-.69)/.34));
     light *= shoulder / max(y, .00001);

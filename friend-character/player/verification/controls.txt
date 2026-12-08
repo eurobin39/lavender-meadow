@@ -1,0 +1,9 @@
+# Seconds  forward(W/S)  right(D/A)  sprint(0/1)  orbit yaw deg/s  orbit pitch deg/s
+1.55  1  0  0   0   0
+0.45  0  0  0   0   0
+1.65 -1  0  0   0   0
+0.5   0  0  0   0   0
+1.35  0 -1  0  20   0
+1.30  0  1  0 -22   0
+2.50  1  0  1  14   1
+0.70  0  0  0   0   0

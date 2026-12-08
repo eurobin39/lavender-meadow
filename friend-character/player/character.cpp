@@ -26,6 +26,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,8 @@
 #include <memory>
 #include <utility>
 #include "meadow_scene.hpp"
+#include "meadow_bloom.hpp"
+#include "meadow_replay.hpp"
 #include "meadow_controller.hpp"
 namespace fs = std::filesystem;
 using glm::mat4;
@@ -241,6 +244,8 @@ struct Primitive {
     bool indexed = false, hasColor = false;
     vec3 center = vec3(0);
     GLuint morphBuffer = 0;
+    std::vector<uint32_t> rayIndices;
+    std::vector<glm::vec2> rayUV;
     std::vector<vec3> restNormals;
     std::vector<MorphDelta> targets;
     std::vector<float> lastWeights;
@@ -708,6 +713,11 @@ struct Character {
                             continue;
                         Access a(model, attribute.second);
                         require(a.a.count == position.a.count, "Attribute vertex counts differ");
+                        if (location == 2) {
+                            p.rayUV.reserve(position.a.count);
+                            for (size_t i = 0; i < position.a.count; ++i)
+                                p.rayUV.emplace_back(a.vector(i));
+                        }
                         bindAccessor(GL_ARRAY_BUFFER, a);
                         glEnableVertexAttribArray(GLuint(location));
                         const void *offset =
@@ -759,8 +769,12 @@ struct Character {
                                                       a.a.componentType == GL_UNSIGNED_INT),
                                 "Invalid index accessor");
                         require(a.stride == a.element, "OpenGL index accessors must be tightly packed");
-                        for (size_t i = 0; i < a.a.count; i++)
-                            require(a.number(i) < position.a.count, "Mesh index out of range");
+                        p.rayIndices.reserve(a.a.count);
+                        for (size_t i = 0; i < a.a.count; i++) {
+                            const auto index = uint32_t(a.number(i));
+                            require(index < position.a.count, "Mesh index out of range");
+                            p.rayIndices.push_back(index);
+                        }
                         p.indexed = true;
                         p.count = GLsizei(a.a.count);
                         p.indexType = a.a.componentType;
@@ -1018,7 +1032,9 @@ struct CaptureTarget {
     GLuint msaa = 0, color = 0, depth = 0, resolve = 0, resolved = 0;
     GLuint gradeProgram = 0, hdrFbo = 0, hdrTexture = 0, resolvedDepth = 0, screenVao = 0;
     int width, height;
-    CaptureTarget(int w, int h, GLuint grade = 0) : gradeProgram(grade), width(w), height(h) {
+    std::unique_ptr<meadow::Bloom> bloom;
+    bool bloomEnabled = true, aoEnabled = true;
+    CaptureTarget(int w, int h, GLuint grade = 0, GLuint bloomProgram = 0) : gradeProgram(grade), width(w), height(h) {
         glGenFramebuffers(1, &msaa);
         glBindFramebuffer(GL_FRAMEBUFFER, msaa);
         glGenRenderbuffers(1, &color);
@@ -1061,6 +1077,7 @@ struct CaptureTarget {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, resolvedDepth, 0);
             require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
                     "Meadow high-dynamic-range framebuffer incomplete");
+            if (bloomProgram) bloom = std::make_unique<meadow::Bloom>(w,h,bloomProgram);
         }
     }
     void resolveImage() const {
@@ -1069,11 +1086,15 @@ struct CaptureTarget {
         glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
                           GL_COLOR_BUFFER_BIT | (gradeProgram ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
         if (gradeProgram) {
-            glBindFramebuffer(GL_FRAMEBUFFER, resolve);
-            glViewport(0, 0, width, height);
             glDisable(GL_CULL_FACE);
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_BLEND);
+            const GLuint highlights = bloomEnabled && bloom ? bloom->filter(hdrTexture,screenVao) : 0;
+            glBindFramebuffer(GL_FRAMEBUFFER, resolve);
+            glViewport(0, 0, width, height);
+            glActiveTexture(GL_TEXTURE3);
+            // Keep a complete texture bound even when the pass is disabled.
+            glBindTexture(GL_TEXTURE_2D, highlights ? highlights : hdrTexture);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, hdrTexture);
             glActiveTexture(GL_TEXTURE1);
@@ -1081,6 +1102,9 @@ struct CaptureTarget {
             glActiveTexture(GL_TEXTURE0);
             glUseProgram(gradeProgram);
             glUniform1i(glGetUniformLocation(gradeProgram, "sceneDepth"), 1);
+            glUniform1i(glGetUniformLocation(gradeProgram, "bloomImage"), 3);
+            glUniform1i(glGetUniformLocation(gradeProgram, "useBloom"), highlights!=0);
+            glUniform1i(glGetUniformLocation(gradeProgram, "useAO"), aoEnabled);
             glBindVertexArray(screenVao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glBindVertexArray(0);
@@ -1197,9 +1221,10 @@ struct Options {
     float yaw = 53.f, pitch = 5.f;
     double fps = 24, time = 0, switchAt = -1;
     bool check = false, sequence = false, travelShot = false, directed = true;
-    bool meadow = false, demo = false;
+    bool meadow = false, demo = false, showcase = false;
+    bool bloom = true, ao = true, reflections = true, softShadows = true;
     glm::dvec2 spawn{meadow::pathX(-79.), -79.};
-    fs::path model, screenshot, framesDir, rawFrames;
+    fs::path model, screenshot, framesDir, rawFrames, replay;
 };
 Options options(int argc, char **argv) {
     Options o;
@@ -1215,6 +1240,12 @@ Options options(int argc, char **argv) {
         else if (a == "--meadow") o.meadow = true;
         else if (a == "--studio") o.meadow = false;
         else if (a == "--demo") o.meadow = o.demo = true;
+        else if (a == "--replay") { o.meadow=true; o.replay=value(); }
+        else if (a == "--showcase") o.meadow = o.showcase = true;
+        else if (a == "--no-bloom") { o.meadow = true; o.bloom = false; }
+        else if (a == "--no-ao") { o.meadow = true; o.ao = false; }
+        else if (a == "--no-reflections") { o.meadow = true; o.reflections = false; }
+        else if (a == "--no-soft-shadows") { o.meadow = true; o.softShadows = false; }
         else if (a == "--spawn") {
             o.spawn.x = std::stod(value());
             o.spawn.y = std::stod(value());
@@ -1254,6 +1285,9 @@ Options options(int argc, char **argv) {
         else if (a == "--help") {
             std::cout
                 << "Meadow (default): WASD move, Shift run, drag to orbit, wheel zoom, R return, Esc exit. --demo for guided walk.\n"
+                << "Effects: B bloom, O ambient occlusion, M mirror reflection, H ray shadows, F optical showcase.\n"
+                << "--replay verification/controls.txt for a repeatable forward, reverse, turn and run exercise.\n"
+                << "--showcase --no-bloom --no-ao --no-reflections --no-soft-shadows\n"
                 << "Studio (--studio): Drag or arrows to orbit, wheel or W/S to dolly, A/D to turn, Q/E to shift focus up/down, "
                    "1 to walk, 2 to run, C for tracking camera, Space to pause, B for rest pose, R to reset, Esc to exit.\n"
                 << "Capture: --screenshot out.png --time 2 --width 960 --height 1200\n"
@@ -1263,6 +1297,7 @@ Options options(int argc, char **argv) {
         } else
             throw std::runtime_error("Unknown option: " + a);
     }
+    require(o.replay.empty() || (o.meadow && !o.demo), "--replay requires manual meadow controls");
     require(o.rawFrames.empty() || o.meadow, "--rgb24 records the meadow scene");
     if (o.meadow && !sizedX) o.width = 1280;
     if (o.meadow && !sizedY) o.height = 760;
@@ -1407,6 +1442,7 @@ void writeFrame(const fs::path &path, int w, int h, const std::vector<unsigned c
             "Could not write " + path.string());
 }
 #include "meadow_footing.hpp"
+#include "meadow_avatar_ray.hpp"
 
 static void playMeadow(GLFWwindow *window, Character &character, const Bounds &bounds,
                        const Options &o, bool offline) {
@@ -1417,13 +1453,20 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
     }
     if (!o.framesDir.empty()) stbi_write_png_compression_level = 2;
     meadow::Scene scene(resourceRoot);
+    MeadowAvatarRay avatar;
     const GLuint lens = meadow::program(resourceRoot,"meadow_lens");
+    const GLuint bloomProgram = meadow::program(resourceRoot,"meadow_bloom");
     meadow::Controller driver;
     const int walk = character.namedClip("Walk"), run = character.namedClip("Run");
     require(walk >= 0 && run >= 0, "The meadow character needs Walk and Run clips.");
     const auto &w = character.clips[walk], &r = character.clips[run];
     driver.configureGaits(bounds.height(), w.speedMps, w.duration(), r.speedMps, r.duration(), w.rightStrike);
+    auto placeShowcase = [&] {
+        driver.reset(glm::dvec2(meadow::pathX(-76.5), -76.5), 0, false);
+        driver.setView(0., glm::radians(12.));
+    };
     driver.reset(o.spawn, 0, o.demo);
+    if (o.showcase) placeShowcase();
     character.activeClip = run;
     FootContact feet(character);
     MeadowFooting footing(character,feet,bounds.height(),w.stance,r.stance);
@@ -1444,27 +1487,48 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
     });
     glfwSetWindowTitle(window, "Lavender Meadow   |   WASD  Move      Shift  Run      Drag  Orbit      Scroll  Zoom");
     auto down = [&](int key){ return glfwGetKey(window, key) == GLFW_PRESS; };
+    std::unique_ptr<meadow::Replay> replay;
+    if (!o.replay.empty()) replay=std::make_unique<meadow::Replay>(o.replay);
+    auto advanceTrack = [&](double duration) {
+        if (replay) replay->advance(driver,duration);
+        else driver.stepDemo(duration);
+    };
     double elapsed = std::max(0., o.time);
     auto sampleGait = [&] {
         character.showPhase(driver.phase, walk, float(driver.runBlend), false, &idle, float(driver.movingWeight));
     };
-    if (o.demo && elapsed > 0) {
+    if ((o.demo || replay) && elapsed > 0) {
         // A still at an arbitrary time needs the same recent heel/toe
         // contacts as continuous playback. Older poses have left support.
         const double history = std::min(elapsed, 1.5);
-        driver.stepDemo(elapsed-history);
+        advanceTrack(elapsed-history);
         meadow::Frame warmup{};
         for (double left=history; left>1.e-9; left-=1./60.) {
             const double advance=std::min(left,1./60.);
-            driver.stepDemo(advance);
+            advanceTrack(advance);
             sampleGait();
             footing.place(character,warmup,driver,advance);
         }
     }
     if (!o.directed) driver.setView(glm::radians(double(o.yaw)), glm::radians(double(o.pitch)));
-    bool wasDragging = false, resetHeld = false;
+    bool wasDragging = false;
+    bool bloom = o.bloom, ao = o.ao, reflections = o.reflections, soft = o.softShadows;
+    std::array<bool,GLFW_KEY_LAST+1> held{};
+    auto pressed = [&](int key) {
+        const bool current = down(key);
+        const bool edge = current && !held[key];
+        held[key]=current;
+        return edge;
+    };
     double mouseX = 0, mouseY = 0, last = glfwGetTime(), benchmarkStart = last;
-    int count = 0;
+    int count = 0, intervalFrames = 0;
+    double fpsStart = last, recoveryTime = 0.;
+    int qualityLevel = 0;
+    constexpr int widthCap[] = {1600, 1152, 800};
+    constexpr int heightCap[] = {1000, 720, 500};
+    const bool measure = offline && o.frames > 1 && o.framesDir.empty() && o.rawFrames.empty() && o.screenshot.empty();
+    std::vector<double> frameTimes;
+    if (measure) frameTimes.reserve(o.frames);
     std::unique_ptr<CaptureTarget> surface;
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -1476,9 +1540,12 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
             glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
             if (fbWidth < 1 || fbHeight < 1) { glfwWaitEvents(); continue; }
             if (down(GLFW_KEY_ESCAPE)) break;
-            const bool reset = down(GLFW_KEY_R);
-            if (reset && !resetHeld) { driver.reset(o.spawn, 0, o.demo); footing.reset(); }
-            resetHeld = reset;
+            if (pressed(GLFW_KEY_R)) { driver.reset(o.spawn, 0, o.demo); footing.reset(); if (replay) replay->reset(); }
+            if (pressed(GLFW_KEY_F)) { placeShowcase(); footing.reset(); }
+            if (pressed(GLFW_KEY_B)) bloom = !bloom;
+            if (pressed(GLFW_KEY_O)) ao = !ao;
+            if (pressed(GLFW_KEY_M)) reflections = !reflections;
+            if (pressed(GLFW_KEY_H)) soft = !soft;
             double x, y;
             glfwGetCursorPos(window, &x, &y);
             const bool dragging = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
@@ -1487,7 +1554,7 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
                          (down(GLFW_KEY_UP)-down(GLFW_KEY_DOWN))*.8*dt);
             mouseX = x; mouseY = y; wasDragging = dragging;
         }
-        if (o.demo) driver.stepDemo(dt);
+        if (o.demo || replay) advanceTrack(dt);
         else {
             meadow::Input input;
             input.forward = down(GLFW_KEY_W)-down(GLFW_KEY_S);
@@ -1497,14 +1564,19 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
         }
         elapsed += dt;
         sampleGait();
-        const double scale = offline ? 1. : std::min({1., 1600./fbWidth, 1000./fbHeight});
+        const double scale = offline ? 1. : std::min({1., double(widthCap[qualityLevel])/fbWidth, double(heightCap[qualityLevel])/fbHeight});
         const int rw = std::max(1, int(fbWidth * scale)), rh = std::max(1,int(fbHeight * scale));
         if (!surface || surface->width != rw || surface->height != rh) {
             if (surface) surface->cleanup();
-            surface = std::make_unique<CaptureTarget>(rw,rh,lens);
+            surface = std::make_unique<CaptureTarget>(rw,rh,lens,bloomProgram);
         }
-        const auto f = scene.frame(driver.actorWorld,driver.eyeWorld,driver.targetWorld,elapsed,float(rw)/rh);
+        surface->bloomEnabled = bloom;
+        surface->aoEnabled = ao;
+        auto f = scene.frame(driver.actorWorld,driver.eyeWorld,driver.targetWorld,elapsed,float(rw)/rh);
+        f.reflections = reflections;
+        f.softShadows = soft;
         const mat4 actor = footing.place(character,f,driver,dt);
+        avatar.update(character, actor, f);
         scene.render(f,surface->msaa,rw,rh,[&](bool depth) {
             character.render(depth ? f.lightVP : f.vp, f.lightVP, actor, f.sun, f.eye, depth, true);
         });
@@ -1513,6 +1585,26 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
             glBlitFramebuffer(0,0,rw,rh,0,0,fbWidth,fbHeight,GL_COLOR_BUFFER_BIT,GL_LINEAR);
             glfwSwapBuffers(window);
+            ++intervalFrames;
+            const double wall = glfwGetTime();
+            if (wall-fpsStart>=.75) {
+                const double interval=wall-fpsStart;
+                const double fps=intervalFrames/interval;
+                // Give a slower GPU a smaller shading target, with hysteresis so
+                // the buffer does not keep changing size near a threshold.
+                recoveryTime = fps>42. ? recoveryTime+interval : 0.;
+                if (intervalFrames>1 && fps<22. && qualityLevel<2) ++qualityLevel;
+                else if (recoveryTime>8. && qualityLevel>0) { --qualityLevel; recoveryTime=0.; }
+                std::ostringstream title;
+                title << "Lavender Meadow  |  " << std::fixed << std::setprecision(1)
+                      << fps << " FPS  " << rw << "x" << rh << "  |  "
+                      << "B Bloom " << (bloom?"on":"off") << "   O AO " << (ao?"on":"off")
+                      << "   M Mirror " << (reflections?"on":"off") << "   H Soft shadows " << (soft?"on":"off")
+                      << "   |   F Showcase";
+                glfwSetWindowTitle(window,title.str().c_str());
+                intervalFrames=0;
+                fpsStart=wall;
+            }
         } else if (rawFrames.is_open() || !o.framesDir.empty() || (count==0 && !o.screenshot.empty())) {
             auto pixels = surface->read();
             if (rawFrames.is_open()) {
@@ -1528,9 +1620,22 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
         } else surface->completeFrame();
         const auto error = glGetError();
         require(error == GL_NO_ERROR,"Meadow OpenGL error " + std::to_string(error));
+        if (measure && count >= std::min(20,o.frames/4))
+            frameTimes.push_back(1000.*(glfwGetTime()-now));
         if (count==0) { glFinish(); benchmarkStart=glfwGetTime(); }
         ++count;
         if (offline && count >= o.frames) break;
+    }
+    if (!frameTimes.empty()) {
+        const double total=std::accumulate(frameTimes.begin(),frameTimes.end(),0.);
+        std::sort(frameTimes.begin(),frameTimes.end());
+        const size_t p95=static_cast<size_t>(std::ceil(.95*frameTimes.size()))-1;
+        std::cerr << "Benchmark " << o.width << "x" << o.height
+                  << ", " << frameTimes.size() << " warmed frames, mean FPS "
+                  << 1000.*frameTimes.size()/total << ", p95 frame ms " << frameTimes[p95]
+                  << ", max frame ms " << frameTimes.back()
+                  << "; bloom=" << bloom << " ao=" << ao << " mirror=" << reflections
+                  << " soft=" << soft << "\n";
     }
     if (rawFrames.is_open()) {
         rawFrames.close();
@@ -1538,6 +1643,7 @@ static void playMeadow(GLFWwindow *window, Character &character, const Bounds &b
     }
     if (surface) surface->cleanup();
     glDeleteProgram(lens);
+    glDeleteProgram(bloomProgram);
     if (offline) {
         std::cerr << "Meadow: " << count << " frames, actor (" << driver.actorWorld.x << ", "
                   << driver.actorWorld.y << ", " << driver.actorWorld.z << "), travelled "

@@ -1,5 +1,6 @@
 #include "meadow_scene.hpp"
 #include "meadow_terrain.hpp"
+#include "meadow_sculpture.hpp"
 #include "meadow_vegetation.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
@@ -9,9 +10,10 @@ namespace meadow {
 struct Scene::Contents {
     Terrain land;
     Vegetation plants;
+    Sculpture sculpture;
     GLuint fbo{}, depth{};
     static constexpr int shadowSize = 2048;
-    explicit Contents(const std::filesystem::path &root) : land(root), plants(root) {
+    explicit Contents(const std::filesystem::path &root) : land(root), plants(root), sculpture(root) {
         glGenTextures(1, &depth);
         glBindTexture(GL_TEXTURE_2D, depth);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize, shadowSize, 0, GL_DEPTH_COMPONENT,
@@ -89,6 +91,32 @@ void Scene::render(const Frame &f, GLuint target, int width, int height,
     glPolygonOffset(1.1f, 1.8f);
     c.land.shadow(f);
     c.plants.shadow(f);
+    // The survey stores static geometry only; add the live character to the
+    // shadow map after capturing it, so there is no frozen character shadow.
+    c.sculpture.capture(f,[&](const Frame &p) {
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        c.land.update(p);
+        c.plants.update(p);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        c.land.sky(p);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        c.land.draw(p);
+        c.plants.draw(p);
+    });
+    c.land.update(f);
+    c.plants.update(f);
+    glBindFramebuffer(GL_FRAMEBUFFER,c.fbo);
+    glViewport(0,0,c.shadowSize,c.shadowSize);
+    glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glEnable(GL_POLYGON_OFFSET_FILL);
     drawCharacter(true);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -107,6 +135,7 @@ void Scene::render(const Frame &f, GLuint target, int width, int height,
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LEQUAL);
     c.land.draw(f);
+    c.sculpture.draw(f);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, c.depth);
     glActiveTexture(GL_TEXTURE0);

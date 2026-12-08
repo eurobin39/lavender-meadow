@@ -1,5 +1,6 @@
 #version 330 core
 #include "lighting.glsl"
+#include "meadow_sculpture.glsl"
 in vec3 position,up;
 in vec2 texPosition,relativeXZ;
 in float woods;
@@ -34,10 +35,10 @@ void main(){
     // The path scan contains living grass. Pale mineral dust appears on its worn centre.
     dirt=mix(dirt,vec3(dot(dirt,vec3(.30,.58,.12)))*vec3(1.13,1.02,.76),.44)+vec3(.023,.018,.009);
     vec3 albedo=mix(grass,dirt,worn);
-    vec3 packed=mix(texture(grassDetail,grassUV).rgb,texture(pathDetail,laneUV).rgb,worn);
+    vec3 surfaceDetail=mix(texture(grassDetail,grassUV).rgb,texture(pathDetail,laneUV).rgb,worn);
     vec3 N=normalize(up);
     vec3 T=normalize(vec3(N.y,-N.x,0.)),B=normalize(cross(T,N));
-    vec2 bump=(packed.rg*2.-1.)*(1.-smoothstep(8.,39.,d))*.34;
+    vec2 bump=(surfaceDetail.rg*2.-1.)*(1.-smoothstep(8.,39.,d))*.34;
     N=normalize(N+T*bump.x+B*bump.y);
     // The same analytic rows are populated by 3D lavender sprigs near the viewer.
     float rowCoordinate=planting.x/1.20;
@@ -57,11 +58,12 @@ void main(){
     float canopyGrain=smoothstep(.22,.62,groundBreakup);
     albedo=mix(albedo,albedo*mix(vec3(.34,.49,.39),vec3(.94,1.,.89),canopyGrain),
                broad*woods*.74);
-    vec3 naturalSky=vec3(.35,.43,.51)*(.70+.30*packed.b);
+    vec3 naturalSky=vec3(.35,.43,.51)*(.70+.30*surfaceDetail.b);
     float diffuse=max(dot(N,sun),0.);
     float treeShade=texture(canopyMask,relativeXZ/512.+.5).r;
     treeShade*=1.-smoothstep(235.,253.,max(abs(relativeXZ.x),abs(relativeXZ.y)));
     float shade=min(shadowVisibility(position,.00028),1.-treeShade*.86);
+    shade*=sculptureSun(position,N,sun);
     float contact=exp(-dot(position.xz-actor.xz,position.xz-actor.xz)*35.)*.14;
     vec3 light=albedo*(naturalSky*(1.-contact-.19*treeShade)+vec3(1.10,.98,.75)*diffuse*shade);
     // Tilt and cloud cover still read on the second and third ridgelines.

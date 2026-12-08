@@ -1,6 +1,7 @@
 #include "meadow_common.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <glm/gtc/type_ptr.hpp>
 #include <render/shader.h>
 #include <algorithm>
 #include <stb_image.h>
@@ -34,6 +35,22 @@ static std::string source(const fs::path &file, std::vector<fs::path> &parents) 
     parents.pop_back();
     return result.str();
 }
+void bindAvatarRay(GLuint shader, const Frame &frame) {
+    const auto &a = frame.avatarRay;
+    const auto uniform = [&](const char *name) { return glGetUniformLocation(shader, name); };
+    const char *names[] = {"avatarNodes", "avatarTriangles", "avatarPositions", "avatarUVs", "avatarBaseMap"};
+    const GLuint textures[] = {a.nodes, a.triangles, a.positions, a.uvs, a.baseMap};
+    for (int i = 0; i < 5; ++i) {
+        glActiveTexture(GL_TEXTURE8 + i);
+        glBindTexture(i < 4 ? GL_TEXTURE_BUFFER : GL_TEXTURE_2D, textures[i]);
+        glUniform1i(uniform(names[i]), 8 + i);
+    }
+    glUniform1i(uniform("avatarNodeCount"), a.nodeCount);
+    glUniformMatrix4fv(uniform("avatarToLocal"), 1, GL_FALSE, glm::value_ptr(a.toLocal));
+    glUniform4fv(uniform("avatarBaseColor"), 1, glm::value_ptr(a.baseColor));
+    glUniform1f(uniform("avatarAlphaCutoff"), a.alphaCutoff);
+    glActiveTexture(GL_TEXTURE0);
+}
 GLuint program(const fs::path &root, const std::string &base) {
     std::vector<fs::path> parents;
     auto vert = source(root / "shaders" / (base + ".vert"), parents);
@@ -59,7 +76,12 @@ GLuint texture(const fs::path &file, bool srgb, bool repeat) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-    if (glfwExtensionSupported("GL_EXT_texture_filter_anisotropic")) {
+    const char *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+    const std::string rendererName = renderer ? renderer : "";
+    const bool softwareMesa = rendererName.find("llvmpipe") != std::string::npos ||
+                              rendererName.find("softpipe") != std::string::npos;
+    // Keep trilinear mipmapping on CPU Mesa, where extra anisotropic taps are CPU work.
+    if (!softwareMesa && glfwExtensionSupported("GL_EXT_texture_filter_anisotropic")) {
         constexpr GLenum maxAnisotropy = 0x84FF, anisotropy = 0x84FE;
         GLfloat maxLevel = 1;
         glGetFloatv(maxAnisotropy, &maxLevel);

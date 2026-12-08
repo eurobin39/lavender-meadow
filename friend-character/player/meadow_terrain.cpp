@@ -1,6 +1,7 @@
 #include "meadow_terrain.hpp"
 #include "meadow_common.hpp"
 #include "meadow_planting.hpp"
+#include "meadow_sculpture.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <array>
@@ -244,10 +245,19 @@ float trail(double x, double z) {
     double d = std::abs(offset - lane * 73. - (lane == 0 ? 0. : 3.4 * std::sin(lane + .062 * z)));
     double width = .60 + .10 * std::sin(.23 * z + lane) + .06 * std::sin(.51 * z + lane) +
                    .048 * std::sin(z * 1.72 + lane);
-    return float(1. - smooth(width * .62, width + .30, d));
+    const double track=1.-smooth(width*.62,width+.30,d);
+    const auto centre=sculptureXZ();
+    const double sx=x-centre.x,sz=z-centre.y;
+    // A compact gravel clearing around the stonework blends into the trail.
+    const double clearing=1.-smooth(2.15,4.,sx*sx+sz*sz);
+    return float(std::max(track,clearing));
 }
 double blockerTop(double x, double z, double radius) {
     double top = -std::numeric_limits<double>::infinity();
+    const auto centre=sculptureXZ();
+    const double distance=std::hypot(x-centre.x,z-centre.y);
+    if(distance<.87+radius)
+        top=height(centre.x,centre.y)+(distance<.555+radius?1.565:.187);
     for (const auto &obstacle : obstaclesAt(x, z)) {
         auto delta = glm::dvec2(x, z) - obstacle.center;
         double reach = obstacle.radius + radius;
@@ -257,6 +267,11 @@ double blockerTop(double x, double z, double radius) {
     return top;
 }
 glm::dvec2 resolveRocks(glm::dvec2 pos, double radius) {
+    const auto centre=sculptureXZ();
+    const auto offset=pos-centre;
+    const double separation=glm::length(offset),rim=.87+radius;
+    if(separation<rim)
+        pos=centre+(separation>.00001 ? offset*(rim/separation) : glm::dvec2(rim,0));
     for (const auto &obstacle : obstaclesAt(pos.x, pos.y)) {
         auto delta = pos - obstacle.center;
         double d2 = glm::dot(delta, delta), limit = obstacle.radius + radius;
@@ -568,6 +583,7 @@ void Terrain::draw(const Frame &f) {
     auto &t = *impl;
     GLuint p = t.ground;
     glUseProgram(p);
+    bindSculptureLight(p,f);
     matrix(p, "VP", f.vp);
     matrix(p, "lightVP", f.lightVP);
     vector3(p, "eye", f.eye);

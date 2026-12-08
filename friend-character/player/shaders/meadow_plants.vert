@@ -46,9 +46,9 @@ void main() {
     relativeHeight=clamp((p.y-bounds.x)/max(.001,bounds.y-bounds.x),0.,1.);
     if(species<3)p.xz*=1.13;
     p.y+=dot(slope,p.xz)*mix(1.,.35,smoothstep(.02,.70,relativeHeight));
-    vec2 patch=placement.xz;
-    float breath=sin(dot(patch,vec2(.54,.34))+windPhase.x-1.55*time)+.45*sin(dot(patch,vec2(1.16,-.71))+windPhase.y-2.49*time);
-    float tremor=sin(variation.w*37.+2.54*time+patch.x*.74+windPhase.z);
+    vec2 windXZ=placement.xz;
+    float breath=sin(dot(windXZ,vec2(.54,.34))+windPhase.x-1.55*time)+.45*sin(dot(windXZ,vec2(1.16,-.71))+windPhase.y-2.49*time);
+    float tremor=sin(variation.w*37.+2.54*time+windXZ.x*.74+windPhase.z);
     float amount=species<3?.019:.027;
     p.xz+=relativeHeight*relativeHeight*amount*(breath*vec2(.81,.45)+tremor*vec2(.22,-.12));
     vec2 fromActor=anchor.xz+p.xz*placement.w-actor.xz;

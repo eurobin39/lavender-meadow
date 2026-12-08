@@ -31,7 +31,7 @@ if(APPLE)
     target_compile_options(glfw PRIVATE -Wno-deprecated-declarations)
 endif()
 add_executable(character_player character.cpp meadow_common.cpp meadow_scene.cpp
-    meadow_terrain.cpp meadow_vegetation.cpp "${LAB4_ROOT}/lab4/render/shader.cpp")
+    meadow_terrain.cpp meadow_vegetation.cpp meadow_sculpture.cpp "${LAB4_ROOT}/lab4/render/shader.cpp")
 target_include_directories(character_player PRIVATE
     "${LAB4_ROOT}/external/glfw-3.1.2/include"
     "${LAB4_ROOT}/external/glm-0.9.7.1"
