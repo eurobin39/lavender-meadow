@@ -9,4 +9,4 @@ Binary Git object: 3c59603eee2028756ed41ed4930dca6d99330f1e
 
 Plum Atelier edition
 The underlying character meshes, base UV maps, facial shapes, skin weights and original clothing forms are adapted from Victoria Rubin by pixiv. The source copy in source/Victoria_Rubin.vrm is unmodified.
-This edition includes repainted costume, hair, eye, complexion and shoe textures; new hare-ear circlet, bows, lavallière, brush and tassel, waist inkwell, face-framing strands; authored FK acting and face animation, secondary movement, IK controls and studio set. The user-supplied Lost Ark Artist image guided the palette and accessory motifs.
+This edition includes repainted costume, hair, eye, complexion and shoe textures; new hare-ear circlet, bows, lavallière, brush and tassel, waist inkwell, face-framing strands; authored FK acting and face animation, secondary movement, IK controls and studio set. The Lost Ark Artist reference image guided the palette and accessory motifs.

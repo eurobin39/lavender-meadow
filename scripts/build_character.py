@@ -263,7 +263,7 @@ def main():
        'face':camera('Review - face',(1.25,-8,3.25),(0,-.1,2.73),1.85)}
     collect_new('04 Review studio',before)
     scene=bpy.context.scene;set_render(scene);scene.camera=cams['three_quarter']
-    # Pack the user's reference into an image datablock without placing a photo on the model.
+    # Keep the Artist reference in the .blend for sculpting without assigning it to a material.
     ref=bpy.data.images.load(str(ROOT/'references/artist_reference.png'),check_existing=True)
     ref.use_fake_user=True
     ref.pack()

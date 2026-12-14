@@ -14,6 +14,7 @@ struct Input {
 
 class Controller {
   public:
+    static constexpr double tick = 1.0 / 120.0;
     glm::dvec3 actorWorld{0.0}, eyeWorld{0.0}, targetWorld{0.0};
     double yaw = 0, phase = 0, runBlend = 0, movingWeight = 0;
     double speed = 0, travelled = 0;
@@ -69,7 +70,6 @@ class Controller {
 
   private:
     static constexpr double tau = 6.2831853071795864769;
-    static constexpr double tick = 1.0 / 120.0;
     double size = 1, walk = .65748, run = 1.6408, walkPeriod = 1.125, runPeriod = 19.0 / 24;
     double rightStrike = .5, drive = 0, turnRate = 0, remainderTime = 0, clock = 0;
     double viewYaw = 0, wantedViewYaw = 0, elevation = .14, wantedElevation = .14;

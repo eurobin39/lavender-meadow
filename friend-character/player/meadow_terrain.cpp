@@ -211,8 +211,8 @@ struct Buffers {
     std::array<std::vector<Instance>, 12> batches;
 };
 std::vector<float> gridAxis() {
-    // All rings share edge vertices. The closest two rings can interpolate
-    // feet and low plant crowns to well under a millimetre on these hills.
+    // Mirror one axis to build a single grid. Spacing starts at 0.30 m near
+    // the player and increases to 23 m beyond 460 m.
     std::vector<float> half{0};
     for (auto [limit, step] : std::array<std::pair<int, float>, 7>{
              {{8, .30f}, {22, .72f}, {52, 1.55f}, {105, 3.f}, {215, 5.7f}, {460, 11.f}, {1180, 23.f}}})

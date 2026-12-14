@@ -16,7 +16,7 @@ cmake --build build --config Release --parallel 4
 ./build/character_player
 ```
 
-On macOS, use Xcode Command Line Tools and CMake. The Finder launcher at `friend-character/player/실행.command` builds and runs the same source. On Debian/Ubuntu, the system build prerequisites can be installed with `apt install build-essential cmake pkg-config xorg-dev libgl1-mesa-dev`. The build reads the vendored SDK from the ZIP and can run offline once the system prerequisites are installed. Keep the executable with the source/assets used for its build, or build again after moving the source tree. With a multi-configuration generator, the executable is in the build configuration subfolder.
+On macOS, use Xcode Command Line Tools and CMake. The Finder launcher at `friend-character/player/실행.command` builds and runs the same source. On Debian/Ubuntu, the system build prerequisites can be installed with `apt install build-essential cmake pkg-config xorg-dev libgl1-mesa-dev`. CMake unpacks the Lab 4 libraries into the build directory. After the system prerequisites are installed, the build runs offline. Keep the executable with the source/assets used for its build, or build again after moving the source tree. With a multi-configuration generator, the executable is in the build configuration subfolder.
 
 ## Controls and feature checks
 
@@ -52,7 +52,7 @@ Use `--no-bloom`, `--no-ao`, `--no-reflections` or `--no-soft-shadows` for repea
 | `friend-character/player/meadow_scene.cpp`, `meadow_terrain.cpp`, `meadow_vegetation.cpp` | Scene passes, rolling terrain, obstacle placement and streamed/instanced plants |
 | `friend-character/player/meadow_sculpture.cpp`, `meadow_avatar_ray.hpp` | Mirror geometry, scene probes and acceleration data for traced rays |
 | `friend-character/player/meadow_bloom.hpp` | HDR bright-pass and separable blur |
-| `friend-character/player/shaders/` | Readable vertex and fragment shaders for the terrain, plants, character and post-processing |
+| `friend-character/player/shaders/` | Vertex and fragment shaders for the terrain, plants, character and post-processing |
 | `friend-character/player/assets/` | Scene meshes, botanical atlases, maps, mountain sky and asset source notices |
 | `friend-character/Character.glb` | Runtime skinned character, embedded painted texture, Walk and Run clips |
 | `friend-character/source/`, `friend-character/scripts/` | Supplied character, BVH sources and Blender authoring scripts |
@@ -63,13 +63,13 @@ Use `--no-bloom`, `--no-ao`, `--no-reflections` or `--no-soft-shadows` for repea
 
 The executable extends the course Lab 4 C++ character renderer (`lab4_character.cpp`), its GLFW loop and GLSL shader compiler. The original course pattern for reading glTF channels, composing local/global transforms and blending joint matrices was adapted for this character. Additions include sparse morph data, a texture-buffer palette, distance-driven gait blending, terrain contact, streamed foreground objects and effect-comparison views. The course’s GLAD and GLFW provide OpenGL entry points and window/input support. GLM supplies vector/matrix types; TinyGLTF and stb load the glTF data and images. The scene-rendering algorithms and shaders are part of the submitted source.
 
-A friend supplied the original Blender character (`source/Character.blend`). The finished locomotion adapts Carnegie Mellon University Graphics Lab subject 35 sequences 04 and 18, converted to BVH by Bruce Hahne (NSF EIA-0196217). The Blender BVH reader and three.js r180 SkeletonUtils informed the offline retargeting. The official Lost Ark Artist trailer provided the arm/shoulder motion reference. [CMU subject 35](https://mocap.cs.cmu.edu/search.php?subjectnumber=35) · [BVH source and credits](https://github.com/una-dinosauria/cmu-mocap/tree/09a07f54f3bbb58797325f009282d0b2048a2871) · [Blender reader](https://github.com/blender/blender/blob/v4.5.0/scripts/addons_core/io_anim_bvh/import_bvh.py) · [SkeletonUtils](https://github.com/mrdoob/three.js/blob/r180/examples/jsm/utils/SkeletonUtils.js) · [Motion reference](https://www.youtube.com/watch?v=wl0q0xi10Ng)
+A friend supplied the original Blender character (`friend-character/source/Character.blend`). The finished locomotion adapts Carnegie Mellon University Graphics Lab subject 35 sequences 04 and 18, converted to BVH by Bruce Hahne (NSF EIA-0196217). The Blender BVH reader and three.js r180 SkeletonUtils informed the offline retargeting. The official Lost Ark Artist trailer provided the arm/shoulder motion reference. [CMU subject 35](https://mocap.cs.cmu.edu/search.php?subjectnumber=35) · [BVH source and credits](https://github.com/una-dinosauria/cmu-mocap/tree/09a07f54f3bbb58797325f009282d0b2048a2871) · [Blender reader](https://github.com/blender/blender/blob/v4.5.0/scripts/addons_core/io_anim_bvh/import_bvh.py) · [SkeletonUtils](https://github.com/mrdoob/three.js/blob/r180/examples/jsm/utils/SkeletonUtils.js) · [Motion reference](https://www.youtube.com/watch?v=wl0q0xi10Ng)
 
 Poly Haven scans and sky photographs, the Mediterranean Conifer Kit and adapted lavender photographs by Wilson, Poulson, Packer, Carlson and Buch contribute to the landscape. The botanical geometry was simplified offline with meshoptimizer. The asset manifests identify individual creators, licenses, modifications and sources. [Terrain and sky credits](friend-character/player/assets/terrain/SOURCES.md) · [Botanical credits](friend-character/player/assets/vegetation/SOURCES.md)
 
 ## Development history
 
-The source ZIP has a local `.git` repository on branch `submission`. All ancestors of the submitted revision retain their original commit IDs. Source, shaders, scene models and runtime resources are checked out. To reduce duplicate bytes, the ZIP keeps earlier preview images and movies in Git's object store. Git 2.25 or newer can also restore them to the working tree.
+The `submission` branch contains the development history. The initial checkout includes everything needed to build and run. Earlier preview stills and movies can be restored from Git with the last command below (Git 2.25 or newer).
 
 ```sh
 git log --oneline --reverse

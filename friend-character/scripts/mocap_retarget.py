@@ -1,14 +1,10 @@
-"""Retarget CMU subject 35's walk and jog onto the supplied Mixamo character.
+"""Retarget CMU walk 35_04 and jog 35_18 to the character's rig.
 
-The Artist’s field entrance (Lost Ark official trailer, wl0q0xi10Ng) is
-our visual reference for the trailing arms and open hands. The jog times
-the shoulder lead, elbow reversal and passive wrist against each measured
-contralateral foot contact on this character.
-
-BVH channels come from Blender's own io_anim_bvh reader. World poses are
-sampled, mapped into the target bind bases, and written as local rotations.
-See three.js r180 SkeletonUtils.retarget / retargetClip for the same
-world-to-local transfer and target rest-translation preservation strategy.
+Blender's io_anim_bvh reads the source channels. The retarget uses the
+world-to-local approach in three.js r180 SkeletonUtils: take the source
+joint directions into the target parent's frame and keep the target bone
+lengths. The jog keys each shoulder swing to the opposite footfall. The
+arm and wrist poses follow the Lost Ark Artist trailer (wl0q0xi10Ng).
 """
 
 import math

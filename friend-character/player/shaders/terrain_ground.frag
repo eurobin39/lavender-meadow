@@ -45,9 +45,9 @@ void main(){
     float rowDistance=abs(fract(rowCoordinate)-.5)*1.20;
     float row=mix(1.-smoothstep(.15,.43,rowDistance),.49,smoothstep(.22,.91,fwidth(rowCoordinate)));
     float lavender=clamp(planting.y,0.,1.)*(1.-worn)*smoothstep(8.,23.,d);
-    // The ribbons fuse optically into sage-purple parcels by the next hillside.
     float rooted=(1.-smoothstep(8.,22.,d))*planting.y*row*(1.-worn);
     albedo*=mix(vec3(1.),vec3(.78,.84,.72),rooted);
+    // Fade distant rows toward their mean coverage to reduce striping.
     float soft=smoothstep(27.,87.,d);
     row=mix(row,.50,soft*.91);
     vec3 flowers=mix(vec3(.094,.087,.133),vec3(.202,.142,.252),.64*harvest+.30*mottling);
@@ -66,7 +66,6 @@ void main(){
     shade*=sculptureSun(position,N,sun);
     float contact=exp(-dot(position.xz-actor.xz,position.xz-actor.xz)*35.)*.14;
     vec3 light=albedo*(naturalSky*(1.-contact-.19*treeShade)+vec3(1.10,.98,.75)*diffuse*shade);
-    // Tilt and cloud cover still read on the second and third ridgelines.
     light*=mix(.85,1.04,smoothstep(.35,.91,diffuse))*(.94+.08*macro);
     float haze=1.-exp(-.00175*max(d-12.,0.));
     light=mix(light,vec3(.255,.338,.398),haze);

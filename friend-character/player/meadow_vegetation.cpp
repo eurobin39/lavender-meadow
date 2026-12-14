@@ -200,9 +200,8 @@ struct Sower {
             }
     }
     void verges() {
-        // Small perennial seed colonies gather together along the loose soil
-        // of the track margin. Neighboring stretches alternate between bare,
-        // mostly white and mostly ochre, preserving long quieter intervals.
+        // Each 2.1 m stretch on either side of the path gets a separate seed.
+        // A planted stretch uses one flower type throughout the cluster.
         const auto area = region(26);
         for (int side : {-1, 1})
             for (long long i = static_cast<long long>(std::floor(area.z0 / 2.1));
