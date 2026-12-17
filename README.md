@@ -4,6 +4,8 @@
 
 Euro Bae · 20336861 · Trinity College Dublin
 
+**Source code** [github.com/eurobin39/lavender-meadow](https://github.com/eurobin39/lavender-meadow) · [Commit history](https://github.com/eurobin39/lavender-meadow/commits/main/)
+
 Walk from a dirt track into a rolling lavender field. Hills, paths, trees, stones, grass and flowering plants are generated around the moving character. A double-precision world position and a local rendering origin keep nearby details stable during long journeys. The C++17 application requests an OpenGL 3.3 core context and uses GLSL 330 shaders.
 
 ## Build and run
@@ -69,7 +71,7 @@ Poly Haven scans and sky photographs, the Mediterranean Conifer Kit and adapted 
 
 ## Development history
 
-The `submission` branch contains the development history. The initial checkout includes everything needed to build and run. Earlier preview stills and movies can be restored from Git with the last command below (Git 2.25 or newer).
+The submitted ZIP includes a local Git repository on the `submission` branch. Its commits are also available on GitHub under `main`. The ZIP includes all files needed to build and run the project. To restore the earlier preview stills and movies from the local history, run the last command below with Git 2.25 or newer.
 
 ```sh
 git log --oneline --reverse
